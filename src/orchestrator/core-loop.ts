@@ -2432,7 +2432,7 @@ async function executeTaskCore(
             timestamp: cliStartedAt,
             routingLevel: 2,
             approach: 'external-coding-cli',
-            oracleVerdicts: {},
+            oracleVerdicts: Object.fromEntries((outcome.verification?.oracleVerdicts ?? []).map((v) => [v.name, v.ok])),
             modelUsed: outcome.providerId ?? 'unknown',
             tokensConsumed: 0,
             durationMs: cliDurationMs,

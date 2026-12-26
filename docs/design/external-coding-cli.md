@@ -116,11 +116,19 @@ The parser:
 
 ## Verification (the A1 boundary)
 
-`CodingCliVerifier.verify(claim)` runs three checks:
+Every headless run uses `createDefaultVerifier(cwd)` unless the caller passes `buildVerifier`. `prepare()` runs before the CLI starts, so edits, type errors and the test command that were already there are known. `verify(claim)` then checks, in order:
 
-1. **Git diff sanity** — does `git status --porcelain` match `claim.changedFiles`? Phantom claims (CLI says it edited a file that doesn't exist) and silent edits (CLI changed files it didn't disclose) both fail.
-2. **Test command** — when configured, runs the operator-supplied test command and parses pass/fail counts. Failure flips the verdict regardless of `claimedPassed`.
-3. **Goal alignment oracle** — pluggable callback that receives changed files and returns ok/not. Used for cross-file consistency or repo-specific rules.
+1. **Evaluator boundary** — the CLI must not have changed what judges it. Altered files are restored and the run fails. See `docs/foundation/self-modification-protocol.md` §3.2a.
+2. **Git reality** — compares what changed since `prepare()` (committed or not) with `claim.changedFiles`. Phantom claims and undisclosed edits both fail.
+3. **Oracle gate** — runs `runGate` on every file that actually changed. With a `tsconfig.json`, the type oracle also reports new errors in files the CLI did not touch.
+4. **Tests** — runs the project's own test command (`package.json` `scripts.test`, `cargo test`, `go test ./...` or configured pytest) without provider keys in its environment. A script replaced by the CLI is ignored; the original runs. Default limit: 5 minutes.
+5. **Goal alignment oracle** — optional callback.
+
+A run the CLI itself reports as `failed`, `blocked` or `needs_approval` never passes.
+
+Checks 3 and 4 are skipped when nothing changed. A change that no oracle or test applies to is accepted, but `reason` says it was accepted without independent evidence.
+
+A test suite that was already failing fails the run: Vinyan cannot tell that the change is good.
 
 When `claim.verification.claimedPassed === true` but verification fails, `predictionError = true` is recorded for A7 calibration learning.
 

@@ -133,7 +133,7 @@ export class CodingCliWorkflowStrategy {
           sessionId: outcome.session.id,
           claim: null,
           verification: null,
-          reason: 'CLI did not emit a structured result envelope',
+          reason: outcome.verification.reason ?? 'CLI did not emit a structured result envelope',
         };
       }
       if (!outcome.verification.passed) {
@@ -154,7 +154,7 @@ export class CodingCliWorkflowStrategy {
         sessionId: outcome.session.id,
         claim: outcome.claim,
         verification: outcome.verification,
-        reason: 'CLI completed and Vinyan verification passed',
+        reason: outcome.verification.reason ?? 'CLI completed and Vinyan verification passed',
       };
     } catch (err) {
       return {

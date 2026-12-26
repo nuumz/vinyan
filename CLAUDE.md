@@ -194,6 +194,7 @@ Currently open:
 - Synchronous four-phase commit for L2/L3 — shadow execution currently runs async post-return (`shadow-runner.ts:enqueue`); concept §7 specifies blocking Shadow → Commit. Acceptable for Phase 0/1; must become blocking before Phase 2 container hardening.
 - Active task resumption (auto-abandons on restart)
 - Biome lint cleanup
+- CLI Delegate `allowedScope`/`forbiddenScope` are advisory (passed to the CLI, not checked after the run); interactive CLI sessions are not verified
 - A8/A9/A10 broader enforcement coverage (MVPs landed; see §1.1.1 in concept.md for promotion gates)
 
 ## Concurrent Sessions

@@ -7,6 +7,9 @@
  * 3. realpath(resolve(workspace, path)) must start with workspace
  * 4. Target must not be a symlink (reject symlink attacks)
  *
+ * Then the evaluator boundary: an artifact may not replace the code or config
+ * that judges it (see evaluator-boundary.ts).
+ *
  * Reuses containment logic from tool-validator.ts:42-46.
  *
  * Source of truth: spec/tdd.md §11, design/implementation-plan.md §2.1
@@ -27,6 +30,7 @@
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, unlinkSync, writeFileSync } from 'fs';
 import { dirname, isAbsolute, resolve } from 'path';
 import type { VinyanBus } from '../../core/bus.ts';
+import { evaluatorWriteViolation } from '../evaluator-boundary.ts';
 
 export interface ArtifactFile {
   /** Relative path within workspace */
@@ -88,7 +92,10 @@ export function commitArtifacts(
     const validation = validateArtifactPath(workspace, artifact.path);
     if (!validation.valid) {
       preflightRejected.push({ path: artifact.path, reason: validation.reason! });
+      continue;
     }
+    const violation = evaluatorWriteViolation(workspace, artifact.path);
+    if (violation) preflightRejected.push({ path: artifact.path, reason: violation });
   }
 
   if (preflightRejected.length > 0) {

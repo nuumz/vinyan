@@ -230,6 +230,30 @@ describe('core-loop ECC dispatch — exact Thai prompt', () => {
     expect(allText.toLowerCase()).not.toContain('dangerous metacharacter');
   });
 
+  test('the trace the learning loop reads carries the verification verdicts', async () => {
+    const orchestrator = createOrchestrator({
+      workspace: tempDir,
+      registry: makeRegistry(),
+      useSubprocess: false,
+      codingCliStrategyOverride: new FakeStrategy({
+        status: 'failed',
+        verification: {
+          passed: false,
+          predictionError: true,
+          oracleVerdicts: [
+            { name: 'git-diff', ok: true },
+            { name: 'test', ok: false },
+          ],
+        },
+      }),
+    });
+
+    const result = await orchestrator.executeTask(makeInput(EXACT_THAI_PROMPT));
+
+    expect(result.trace.outcome).toBe('failure');
+    expect(result.trace.oracleVerdicts).toEqual({ 'git-diff': true, test: false });
+  });
+
   test('missing codingCliStrategy → honest unsupported failure (NOT shell_exec)', async () => {
     const bus = createBus();
     const events: Array<{ name: string; payload: unknown }> = [];

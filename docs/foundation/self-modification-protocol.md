@@ -103,6 +103,31 @@ All deterministic. No oracle output feeds back into routing (A3).
 - **Pass 1:** preflight every path. If ANY fails, return `{ applied: [], rejected: [...all-bad-paths] }`. Zero writes.
 - **Pass 2:** only when preflight is clean, write each artifact. Per-file failures land in `rejected`; siblings already written remain on disk **unless `opts.rollbackOnPartialFailure` is set**.
 
+### 3.2a Evaluator boundary
+**Code:** `src/orchestrator/evaluator-boundary.ts` (the list lives there, not here).
+
+A change may not modify what judges it: the oracles, the gate, guardrails,
+sleep-cycle, evolution, the adaptive-parameter registry, the code that wires
+and enforces them, the build/test configuration, and existing tests. Without
+this, the system can raise its score by editing the scorer (A1).
+
+| Actor | Enforcement |
+|---|---|
+| Worker / Persona commit | `commitArtifacts` preflight rejects the whole batch |
+| Worker tools | `tool-validator` denies `file_write`/`file_edit`; shell commands that rewrite files (`git checkout`, `find -delete`, formatters) need human approval |
+| CLI Delegate | Writes to the live workspace itself, so protected files are snapshotted before the run and restored after it. The run fails and altered versions are kept in `.vinyan/quarantine/<session>/` |
+
+It applies to any checkout that contains the boundary file, so clones and
+worktrees are covered. In every other workspace only `vinyan.json` is
+protected, because it selects the oracles. New test files are allowed.
+
+A human changes these files outside Vinyan and reviews them as usual.
+
+**Not covered:** code executed by a test suite while a Worker's shell tool runs
+it, `node_modules` changes made by a CLI Delegate, and interactive CLI sessions
+(`POST` without `headless`), which have no completion step to check. These need
+the L3 container.
+
 ### 3.3 A11 RFC gate (post-preflight, pre-write)
 When `opts.bus + opts.taskId + opts.actor` are wired, the commit emits
 `commit:capability_escalation_evaluated` with `decision: 'allow'` today.
@@ -208,7 +233,7 @@ The 2026-04-30 self-modification audit identified seven gaps. Status as of 2026-
 | # | Gap | Status |
 |---|---|---|
 | 1 | Activation Protocol | **Partial.** `vinyan serve --watch` exists; default off. State migration + schema-change gating deferred to Phase 7 PR. |
-| 2 | External CLI scope enforcement (`allowedScope`/`forbiddenScope`) | **Resolved (Phase 6).** Scope rules now enforced in runner + approval bridge. |
+| 2 | External CLI scope enforcement (`allowedScope`/`forbiddenScope`) | **Partial.** Scopes are passed to the CLI (`--add-dir` and the prompt) but Vinyan does not check them afterwards. Evaluator files are enforced separately (§3.2a). |
 | 3 | Self-application boundary | **Resolved (Phase 6).** Deterministic rule in core-loop ECC dispatch. |
 | 4 | Silent durability after orchestrator-self-mutation | **Resolved (Phase 6).** `commit:dormant_pending_reload` event emitted. |
 | 5 | Skill promotion to source code | **Out of scope.** Distinct architecture problem; SKILL.md → source-bridge requires a separate spec. |
@@ -219,7 +244,8 @@ The 2026-04-30 self-modification audit identified seven gaps. Status as of 2026-
 
 ## 8. End-to-end example: self-improvement walkthrough
 
-A worker proposes a refactor to `src/sleep-cycle/wilson.ts`:
+A worker proposes a refactor to `src/skills/simple/writer.ts`. (Had it targeted
+`src/sleep-cycle/wilson.ts`, step 4 would reject it: that file scores workers, §3.2a.)
 
 1. **Generation.** Worker `worker-3` (Wilson-LB 0.91 over 850 traces in
    `class:numerical-refactor`) emits `WorkerOutput` with mutations.
@@ -231,16 +257,16 @@ A worker proposes a refactor to `src/sleep-cycle/wilson.ts`:
    `decision: 'allow'` (the gate is informational today; future
    enforcement may have already auto-allowed this worker for
    numerical-refactor class once Wilson-LB > 0.99).
-4. **Commit.** `commitArtifacts` writes the new wilson.ts. Path under
-   `src/sleep-cycle/` doesn't trigger reload-required (only
+4. **Commit.** `commitArtifacts` writes the new writer.ts. Path under
+   `src/skills/` doesn't trigger reload-required (only
    `src/orchestrator/`, `src/core/`, `src/api/`, `src/cli/` do — but the
    prefix list could be extended).
 5. **Activation.** If running under `vinyan serve --watch`, supervisor
    detects the file change, SIGTERMs the child, child respawns with new
-   wilson.ts loaded. In-flight tasks die today (state migration
+   writer.ts loaded. In-flight tasks die today (state migration
    pending in Phase 7).
-6. **Trust update.** Outcome of next sleep-cycle that uses the new
-   wilson.ts feeds A7's calibration loop. If predictions improve,
+6. **Trust update.** Outcome of the next tasks that use the new
+   writer.ts feed A7's calibration loop. If predictions improve,
    `worker-3`'s Wilson-LB rises further; if they regress, the trust
    trace records the drop and A11 enforcement (when it lands) revokes
    direct-mutate authority.

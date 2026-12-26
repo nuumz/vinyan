@@ -125,6 +125,7 @@ export class ClaudeCodeAdapter implements CodingCliProviderAdapter {
       'stream-json',
       '--output-format',
       'stream-json',
+      '--verbose', // the CLI refuses `-p` with stream-json output without it
       '--include-hook-events',
       '--include-partial-messages',
       '--no-session-persistence',
@@ -153,6 +154,7 @@ export class ClaudeCodeAdapter implements CodingCliProviderAdapter {
       'stream-json',
       '--output-format',
       'stream-json',
+      '--verbose', // the CLI refuses `-p` with stream-json output without it
       '--include-hook-events',
       '--include-partial-messages',
       '--no-session-persistence',

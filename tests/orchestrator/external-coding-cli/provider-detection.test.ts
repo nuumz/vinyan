@@ -9,6 +9,7 @@ import * as path from 'node:path';
 import { ClaudeCodeAdapter } from '../../../src/orchestrator/external-coding-cli/providers/claude-code-adapter.ts';
 import { GitHubCopilotAdapter } from '../../../src/orchestrator/external-coding-cli/providers/github-copilot-adapter.ts';
 import { ProviderDetectionRegistry } from '../../../src/orchestrator/external-coding-cli/providers/provider-detection.ts';
+import { CodingCliTaskSchema } from '../../../src/orchestrator/external-coding-cli/types.ts';
 
 function writeFakeBinary(name: string, body: string): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vinyan-fake-bin-'));
@@ -74,6 +75,19 @@ describe('ClaudeCodeAdapter.detect', () => {
     expect(detection.capabilities.nativeHooks).toBe(true);
     expect(detection.capabilities.jsonOutput).toBe(true);
     expect(detection.capabilities.approvalPrompts).toBe(true);
+    fs.rmSync(path.dirname(bin), { recursive: true, force: true });
+  });
+});
+
+describe('ClaudeCodeAdapter commands', () => {
+  test('pass --verbose, without which Claude Code refuses stream-json output and exits', async () => {
+    const bin = writeFakeBinary('claude', FAKE_CLAUDE_HELP_TEXT);
+    const adapter = new ClaudeCodeAdapter({ binaryPath: bin });
+    await adapter.detect();
+    const task = CodingCliTaskSchema.parse({ taskId: 't', rootGoal: 'g', cwd: '/tmp' });
+
+    expect(adapter.buildHeadlessCommand(task)?.args).toContain('--verbose');
+    expect(adapter.buildInteractiveCommand(task).args).toContain('--verbose');
     fs.rmSync(path.dirname(bin), { recursive: true, force: true });
   });
 });

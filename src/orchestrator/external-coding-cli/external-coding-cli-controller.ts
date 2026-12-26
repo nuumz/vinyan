@@ -18,11 +18,12 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import type { VinyanBus } from '../../core/bus.ts';
 import type { ApprovalGate } from '../approval-gate.ts';
+import { describeEvaluatorScope } from '../evaluator-boundary.ts';
 import { CodingCliApprovalBridge } from './external-coding-cli-approval-bridge.ts';
 import { HookBridge } from './external-coding-cli-hook-bridge.ts';
 import { CodingCliRunner } from './external-coding-cli-runner.ts';
 import { CodingCliSession } from './external-coding-cli-session.ts';
-import { CodingCliVerifier } from './external-coding-cli-verifier.ts';
+import { type CodingCliVerifier, createDefaultVerifier } from './external-coding-cli-verifier.ts';
 import { ProviderDetectionRegistry } from './providers/provider-detection.ts';
 import {
   type CodingCliCapabilities,
@@ -75,7 +76,7 @@ export interface ControllerOptions {
   adapters: ReadonlyArray<CodingCliProviderAdapter>;
   /** Optional persistence layer. Tests typically omit. */
   store?: CodingCliSessionStore;
-  /** Build a verifier per task. If omitted, a default (git-diff only) is used. */
+  /** Build a verifier per task. If omitted, `createDefaultVerifier` is used: git diff, oracle gate and the project's tests. */
   buildVerifier?: (task: CodingCliTask) => CodingCliVerifier;
 }
 
@@ -277,7 +278,14 @@ export class ExternalCodingCliController {
     claim: CodingCliResult | null;
     verification: ReturnType<CodingCliVerifier['verify']> extends Promise<infer R> ? R : never;
   }> {
-    const session = await this.createSession({ ...taskInput, mode: 'headless' }, providerId);
+    const session = await this.createSession(
+      {
+        ...taskInput,
+        mode: 'headless',
+        forbiddenScope: [...(taskInput.forbiddenScope ?? []), ...describeEvaluatorScope(taskInput.cwd)],
+      },
+      providerId,
+    );
     if (session.state() === 'unsupported-capability') {
       return {
         session,
@@ -290,10 +298,11 @@ export class ExternalCodingCliController {
         } as never,
       };
     }
+    // Built and prepared BEFORE the CLI runs: what counts as "changed", the
+    // evaluator's own files and the test command must predate its edits.
+    const verifier = this.options.buildVerifier?.(session.task) ?? createDefaultVerifier(session.task.cwd);
+    await verifier.prepare(session.id);
     const headless = await session.runHeadless();
-    const verifier = this.options.buildVerifier
-      ? this.options.buildVerifier(session.task)
-      : new CodingCliVerifier({ cwd: session.task.cwd });
     // Fallback chain for the final claim:
     //   1. headless.result        → parsed CODING_CLI_RESULT (literal or
     //                                inside stream-json result envelope)
@@ -321,11 +330,17 @@ export class ExternalCodingCliController {
       }
     }
     if (!claim) {
-      session.finalize('failed', 'no result envelope emitted and no usable session output to synthesize from');
+      // A run that crashed may still have edited the evaluator first.
+      const restored = verifier.abandon().paths;
+      const reason = [
+        'CLI did not emit a structured result envelope',
+        ...(restored.length > 0 ? [`evaluator files it changed were restored: ${restored.join(', ')}`] : []),
+      ].join('; ');
+      session.finalize('failed', reason);
       return {
         session,
         claim,
-        verification: { passed: false, oracleVerdicts: [], predictionError: false, reason: 'no result' } as never,
+        verification: { passed: false, oracleVerdicts: [], predictionError: false, reason } as never,
       };
     }
     const baseEvent = {

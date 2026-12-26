@@ -1,15 +1,18 @@
 /**
- * Tool Validator — 4-check validation pipeline for tool calls.
+ * Tool Validator — validation pipeline for tool calls.
  *
  * 1. Isolation level check
  * 2. Path permission check
+ *    + evaluator boundary for writes (evaluator-boundary.ts)
  * 3. Shell command policy (centralized in shell-policy.ts)
+ *    + evaluator boundary for commands that rewrite files
  * 4. Bypass pattern detection
  *
  * Source of truth: spec/tdd.md §18.1
  */
 import { isAbsolute, resolve } from 'path';
 import { containsBypassAttempt } from '../../guardrails/index.ts';
+import { evaluatorShellViolation, evaluatorWriteViolation } from '../evaluator-boundary.ts';
 import type { ToolCall } from '../types.ts';
 import { parseShellCommand } from './shell-command-parser.ts';
 import { evaluateCommand } from './shell-policy.ts';
@@ -49,6 +52,10 @@ export function validateToolCall(call: ToolCall, tool: Tool, context: ToolContex
         // No allowedPaths + write tool → deny (zero-trust)
         return { valid: false, reason: `Write to '${filePath}' denied: no allowed paths configured` };
       }
+      if (tool.category === 'file_write') {
+        const violation = evaluatorWriteViolation(context.workspace, filePath);
+        if (violation) return { valid: false, reason: violation };
+      }
     }
   }
 
@@ -65,6 +72,9 @@ export function validateToolCall(call: ToolCall, tool: Tool, context: ToolContex
           canApprove: policy.canApprove,
         };
       }
+      const cwd = resolve(context.workspace, (call.parameters.cwd as string | undefined) ?? '.');
+      const violation = evaluatorShellViolation(cwd, parsed);
+      if (violation) return { valid: false, reason: violation, canApprove: true };
     }
   }
 

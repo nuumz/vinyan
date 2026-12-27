@@ -124,6 +124,20 @@ describe('backtestWorkerAssignment', () => {
     expect(result.pass).toBe(false);
   });
 
+  test('ignores how the worker did on other task types', () => {
+    const rule = generateRule(makeWorkerPattern())!;
+    const elsewhere = Array.from({ length: 20 }, (_, i) =>
+      makeTrace(`t${i}`, i % 2 ? 'w1' : 'w2', {
+        quality: i % 2 ? 0.9 : 0.2,
+        taskTypeSig: 'add::.md::small',
+        timestamp: i,
+      }),
+    );
+    expect(backtestWorkerAssignment(rule, elsewhere).pass).toBe(false);
+    const own = elsewhere.map((t) => ({ ...t, taskTypeSignature: 'refactor::.ts::small' }));
+    expect(backtestWorkerAssignment(rule, own).pass).toBe(true);
+  });
+
   test('returns fail for non-assign-worker rule', () => {
     const pattern: ExtractedPattern = {
       id: 'ap-001',

@@ -25,6 +25,8 @@ export interface QueryFailedApproachesOptions {
 export interface QueryRelatedSkillsOptions {
   /** Top-k to return (default: 5). */
   k?: number;
+  /** Persona asking. Skills private to another persona are left out. */
+  agentId?: string;
 }
 
 export interface QueryPriorTracesOptions {

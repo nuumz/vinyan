@@ -59,6 +59,32 @@ const DEFAULT_CONFIG: SleepCycleConfig = {
 const PROMOTE_CAPABILITY_RULE_RETIRE_REASON =
   'I12: promote-capability rules are sleep-cycle-only; capability claims are promoted by promoteCapabilityClaims()';
 
+/** Stands in for the approach of a trace that recorded none (e.g. it changed no file). */
+const NO_APPROACH = 'default';
+
+/**
+ * Choose at most one success pattern per task type to turn into a skill.
+ *
+ * Patterns are pairwise ("A beats B"), so with three approaches the runner-up
+ * also has a winning pattern. Only an approach no other one beat qualifies;
+ * among several, `isHeld` (already the current skill) wins, then confidence.
+ */
+function pickSkillPatterns(
+  patterns: readonly ExtractedPattern[],
+  isHeld: (pattern: ExtractedPattern) => boolean,
+): Set<ExtractedPattern> {
+  const wins = patterns.filter((p) => p.type === 'success-pattern' && p.approach && p.approach !== NO_APPROACH);
+  const beaten = new Set(wins.map((p) => JSON.stringify([p.taskTypeSignature, p.comparedApproach])));
+  const best = new Map<string, ExtractedPattern>();
+  for (const p of wins) {
+    if (beaten.has(JSON.stringify([p.taskTypeSignature, p.approach]))) continue;
+    const current = best.get(p.taskTypeSignature);
+    const better = !current || (isHeld(p) === isHeld(current) ? p.confidence > current.confidence : isHeld(p));
+    if (better) best.set(p.taskTypeSignature, p);
+  }
+  return new Set(best.values());
+}
+
 /**
  * Book-integration Wave 2.3: termination sentinel defaults.
  *
@@ -627,6 +653,8 @@ export class SleepCycleRunner {
     const MIN_PATTERN_CONFIDENCE = this.config.patternMinConfidence;
     const promotablePatterns = newPatterns.filter((p) => p.confidence >= MIN_PATTERN_CONFIDENCE);
 
+    const skillPatterns = pickSkillPatterns(promotablePatterns, (p) => this.skillManager?.holds(p) ?? false);
+
     for (const pattern of promotablePatterns) {
       this.patternStore.insert(pattern);
 
@@ -635,7 +663,7 @@ export class SleepCycleRunner {
       // so derived skills enter the shared pool (agent_id NULL). Any agent can
       // fall back to these when they lack an owned match. Agent-scoped patterns
       // (mined from a single specialist's trace slice) would pass agentId here.
-      if (pattern.type === 'success-pattern' && pattern.approach && this.skillManager) {
+      if (this.skillManager && skillPatterns.has(pattern) && !this.skillManager.holds(pattern)) {
         const affectedFiles = this.extractAffectedFilesFromPattern(pattern, traces);
         const depConeHashes = this.skillManager.computeCurrentHashes(affectedFiles);
         const riskScore = this.estimatePatternRisk(pattern, traces);
@@ -1422,7 +1450,7 @@ export class SleepCycleRunner {
   }
 
   private groupByApproach(traces: ExecutionTrace[]): Map<string, ExecutionTrace[]> {
-    return clusterByApproach(traces, (trace) => trace.approach || 'default');
+    return clusterByApproach(traces, (trace) => trace.approach || NO_APPROACH);
   }
 
   /**

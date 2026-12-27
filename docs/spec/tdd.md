@@ -2262,7 +2262,14 @@ interface CachedSkill {
 }
 ```
 
-Promotion rules: probation (10 sessions) → active (if effectiveness ≥ 0.7) → demoted (if effectiveness drops below threshold). This is simple memoization, not hierarchical skill composition.
+Promotion rules: probation (10 verified uses) → active → demoted (on the first failed use). This is simple memoization, not hierarchical skill composition.
+
+- A task finds a skill by `computeTaskSignature(input)` (verb, file extensions, file count bucket), the same key its traces are mined under.
+- A probation skill is offered to tasks, labelled as unproven. That is how it earns promotion.
+- A use counts only when the run changed a file. L0 runs call no LLM, so they never count.
+- Mining the same approach again keeps the skill's status. A different approach, or a demoted skill, starts a new probation.
+- A skill borrowed from a similar task type (fuzzy match) is not promoted or demoted by the result.
+- A task type is similar when it has the same verb and a file extension in common. Prompts never show skills from other task types, and never call a borrowed one proven.
 
 **Verification profiles by risk** (replaces blanket hash-only check):
 
@@ -2272,7 +2279,7 @@ Promotion rules: probation (10 sessions) → active (if effectiveness ≥ 0.7) �
 | Medium (0.2–0.4) | ✓ | direct deps | ast | — |
 | High (> 0.4) | ✓ | transitive | ast + type | ✓ |
 
-If dep cone has changed since skill creation → demote to L1, re-evaluate. Verification fail → `status = 'demoted'`.
+If dep cone has changed since skill creation → back on trial (`probation`, 1 use remaining); one verified use restores it. Verification fail → `status = 'demoted'`.
 
 ### Evolution Rule Conflict Resolution `[Phase 2]`
 

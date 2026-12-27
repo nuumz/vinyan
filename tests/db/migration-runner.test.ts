@@ -12,6 +12,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { migration001 } from '../../src/db/migrations/001_initial_schema.ts';
 import { ALL_MIGRATIONS, MigrationRunner } from '../../src/db/migrations/index.ts';
 import type { Migration } from '../../src/db/migrations/migration-runner.ts';
+import { PatternStore } from '../../src/db/pattern-store.ts';
 
 /**
  * These tests predate the W1–W2 migrations (003/004/005/006/007). They
@@ -106,6 +107,21 @@ describe('MigrationRunner', () => {
     expect(result.current).toBe(highestVersion);
     expect(result.pending).toEqual([]);
     expect(first.current).toBe(highestVersion);
+  });
+
+  test('sleep cycle runs can be recorded on a database created before migration 044', () => {
+    runner.migrate(
+      db,
+      ALL_MIGRATIONS.filter((m) => m.version < 44),
+    );
+    db.run(`INSERT INTO sleep_cycle_runs (id, startedAt, status) VALUES ('old', 5, 'completed')`);
+
+    expect(runner.migrate(db, ALL_MIGRATIONS).applied).toEqual([44]);
+    const store = new PatternStore(db);
+    store.recordCycleStart('new');
+    store.recordCycleComplete('new', 1, 1);
+    expect(store.countCycleRuns()).toBe(2);
+    expect(store.getRecentCycleTimestamps(5)).toContain(5);
   });
 
   test('capability route audit columns are available after migrations', () => {

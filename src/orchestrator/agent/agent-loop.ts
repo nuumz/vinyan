@@ -1206,7 +1206,10 @@ export async function runAgentLoop(
     if (deps.skillHintsConfig?.enabled && deps.agentMemory) {
       try {
         const sig = computeTaskSignature(input);
-        const skills = await deps.agentMemory.queryRelatedSkills(sig, { k: deps.skillHintsConfig.topK });
+        const skills = await deps.agentMemory.queryRelatedSkills(sig, {
+          k: deps.skillHintsConfig.topK,
+          agentId: input.agentId,
+        });
         skillHintConstraints = formatSkillHintConstraints(skills);
       } catch {
         // Read-only memory failure → no hints, session proceeds normally.

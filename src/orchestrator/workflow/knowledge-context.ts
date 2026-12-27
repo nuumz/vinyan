@@ -59,7 +59,9 @@ export async function buildKnowledgeContext(
   // ── Proven approaches from Agent Memory ────────────────────────────
   if (deps.agentMemory && opts.taskSignature) {
     try {
-      const skills = await deps.agentMemory.queryRelatedSkills(opts.taskSignature, { k: maxSkills });
+      const related = await deps.agentMemory.queryRelatedSkills(opts.taskSignature, { k: maxSkills });
+      // `confidence` marks a skill borrowed from another task type: not proven here.
+      const skills = related.filter((s) => s.confidence === undefined);
       if (skills.length > 0) {
         const skillLines = skills.map(
           (s, i) =>

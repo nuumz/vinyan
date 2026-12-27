@@ -9,6 +9,19 @@
 import type { Database } from 'bun:sqlite';
 import type { CachedSkill } from '../orchestrator/types.ts';
 
+/** Confidence of a skill used outside the task type it was learned on. */
+export const BORROWED_SKILL_CONFIDENCE = 0.4;
+
+/** True for the same task type, or one with the same verb and a file extension in common. */
+export function isRelatedTaskType(a: string, b: string): boolean {
+  if (a === b) return true;
+  const [verbA, extsA] = a.split('::');
+  const [verbB, extsB] = b.split('::');
+  if (!verbA || verbA !== verbB || !extsA || !extsB) return false;
+  const extensions = new Set(extsA.split(','));
+  return extsB.split(',').some((e) => extensions.has(e));
+}
+
 export class SkillStore {
   private db: Database;
   private insertStmt;
@@ -140,9 +153,19 @@ export class SkillStore {
     return row.cnt;
   }
 
-  /** Wave 3: bigram Jaccard similarity over signatures; returns top-k active skills. */
-  findSimilar(taskSig: string, k: number = 5): CachedSkill[] {
-    const active = this.findActive();
+  /**
+   * Top-k active skills for this task type and related ones, most similar first
+   * (bigram Jaccard over signatures). A skill from another task type carries
+   * `confidence`, the mark of a borrowed skill.
+   */
+  findSimilar(
+    taskSig: string,
+    k: number = 5,
+    options: { agentId?: string; accept?: (skill: CachedSkill) => boolean } = {},
+  ): CachedSkill[] {
+    const active = this.findActive(options.agentId).filter(
+      (skill) => isRelatedTaskType(taskSig, skill.taskSignature) && (options.accept?.(skill) ?? true),
+    );
     if (active.length === 0) return [];
     const query = bigrams(taskSig);
     const scored = active.map((skill) => ({
@@ -150,7 +173,11 @@ export class SkillStore {
       score: jaccard(query, bigrams(skill.taskSignature)),
     }));
     scored.sort((a, b) => (b.score !== a.score ? b.score - a.score : b.skill.successRate - a.skill.successRate));
-    return scored.slice(0, k).map((s) => s.skill);
+    return scored
+      .slice(0, k)
+      .map(({ skill }) =>
+        skill.taskSignature === taskSig ? skill : { ...skill, confidence: BORROWED_SKILL_CONFIDENCE },
+      );
   }
 
   // ── Skill Composition (Phase 5 — Stream D2) ─────────────────────────

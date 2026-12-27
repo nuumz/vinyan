@@ -2288,6 +2288,7 @@ export function createOrchestrator(config: OrchestratorConfig): Orchestrator {
       ? new AgentMemoryAPIImpl({
           worldGraph,
           skillStore,
+          skillManager,
           traceStore,
           ruleStore,
           rejectedApproachStore,
@@ -2900,8 +2901,9 @@ export function createOrchestrator(config: OrchestratorConfig): Orchestrator {
 
       // Trigger sleep cycle at interval (best-effort, never blocks main flow)
       if (sleepCycleRunner && sessionCount >= sleepCycleRunner.getInterval()) {
-        sleepCycleRunner.run().catch(() => {
-          /* best-effort */
+        sleepCycleRunner.run().catch((err) => {
+          // Best-effort for the task, but never silent: a swallowed error here stops all learning.
+          console.warn(`[vinyan] Sleep cycle failed: ${err instanceof Error ? err.message : String(err)}`);
         });
         sessionCount = 0;
       }

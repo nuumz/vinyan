@@ -25,21 +25,32 @@ export interface RuntimeSkillHintResolution {
   skills: CachedSkill[];
 }
 
+/** Hypothesis confidence for a skill that has not earned trust for this task (same as a fuzzy match). */
+export const TRIAL_SKILL_CONFIDENCE = 0.4;
+
+/** True only for an active skill used on its own task type. */
+export function isProvenSkill(skill: CachedSkill): boolean {
+  return skill.status === 'active' && skill.confidence === undefined;
+}
+
 /**
  * Format top-k CachedSkills as a constraint block the worker prompt assembler
- * renders under [USER CONSTRAINTS]. Each entry shows the proven approach +
- * success rate and stays bounded so verbose approaches cannot dominate a turn.
+ * renders under [USER CONSTRAINTS]. Each entry shows the approach, its success
+ * rate and whether it is still on trial, and stays bounded so verbose
+ * approaches cannot dominate a turn.
  */
 export function formatSkillHintConstraints(skills: CachedSkill[]): string[] {
   if (skills.length === 0) return [];
   const out: string[] = [
-    `[SKILL HINTS] ${skills.length} proven approach(es) for similar prior tasks (reference only, not mandates):`,
+    `[SKILL HINTS] ${skills.length} ${skills.every(isProvenSkill) ? 'proven ' : ''}approach(es) for similar prior tasks (reference only, not mandates):`,
   ];
   for (let i = 0; i < skills.length; i++) {
     const s = skills[i]!;
     const pct = Math.round((s.successRate ?? 0) * 100);
     const approach = s.approach.length > 200 ? `${s.approach.slice(0, 200)}…` : s.approach;
-    out.push(`  ${i + 1}. ${approach} (success: ${pct}%, uses: ${s.usageCount ?? 0})`);
+    out.push(
+      `  ${i + 1}. ${approach} (success: ${pct}%, uses: ${s.usageCount ?? 0}${isProvenSkill(s) ? '' : ', unproven, on trial'})`,
+    );
   }
   return out;
 }
@@ -59,7 +70,12 @@ export async function resolveRuntimeSkillHintConstraints(
   if (options.agentMemory) {
     try {
       const sig = computeTaskSignature(options.input);
-      skills.push(...(await options.agentMemory.queryRelatedSkills(sig, { k: options.config.topK })));
+      skills.push(
+        ...(await options.agentMemory.queryRelatedSkills(sig, {
+          k: options.config.topK,
+          agentId: options.input.agentId,
+        })),
+      );
     } catch {
       // Read-only memory failures must not block execution.
     }

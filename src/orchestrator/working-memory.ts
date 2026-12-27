@@ -143,6 +143,10 @@ export class WorkingMemory {
     this.activeHypotheses.push({ hypothesis, confidence, source });
   }
 
+  removeHypotheses(source: string): void {
+    this.activeHypotheses = this.activeHypotheses.filter((h) => h.source !== source);
+  }
+
   addUncertainty(area: string, selfModelConfidence: number, suggestedAction: string): void {
     if (this.unresolvedUncertainties.length >= MAX_UNCERTAINTIES) {
       this.unresolvedUncertainties.shift(); // evict oldest

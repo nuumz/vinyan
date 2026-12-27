@@ -185,6 +185,17 @@ export type UserId = string;
     expect(verdict.fileHashes[testFile]).toMatch(/^[a-f0-9]{64}$/);
   });
 
+  // --- other languages ---
+
+  test.each(['README.md', 'ci.yml', 'main.py', 'Dockerfile'])('abstains on %s instead of calling it broken', (name) => {
+    const target = join(tempDir, name);
+    writeFileSync(target, "# it's: not [TypeScript\n");
+
+    const response = verifyResponse({ ...makeHypothesis('symbol-exists', { symbolName: 'greet' }), target });
+
+    expect(isAbstention(response) && response.reason).toBe('out_of_domain');
+  });
+
   // --- duration ---
 
   test('verdict includes duration', () => {

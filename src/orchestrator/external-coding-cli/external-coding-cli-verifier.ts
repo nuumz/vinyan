@@ -130,9 +130,10 @@ export class CodingCliVerifier {
       return this.conclude(claim, oracleVerdicts, testResults, independentEvidence);
     }
 
+    let unfinished: string | undefined;
     if (UNFINISHED.has(claim.status)) {
-      const detail = [`CLI reported '${claim.status}'`, ...claim.blockers].join('; ');
-      oracleVerdicts.push({ name: 'cli-status', ok: false, detail });
+      unfinished = [`CLI reported '${claim.status}'`, ...claim.blockers].join('; ');
+      oracleVerdicts.push({ name: 'cli-status', ok: false, detail: unfinished });
     }
 
     // 2. Git reality.
@@ -173,7 +174,9 @@ export class CodingCliVerifier {
       }
     }
 
-    return this.conclude(claim, oracleVerdicts, testResults, independentEvidence || changed.length === 0);
+    const outcome = this.conclude(claim, oracleVerdicts, testResults, independentEvidence || changed.length === 0);
+    // The CLI's own account of what stopped it is more useful than the name of a check.
+    return unfinished ? { ...outcome, reason: unfinished } : outcome;
   }
 
   private conclude(

@@ -987,6 +987,24 @@ export const VinyanConfigSchema = z.object({
     })
     .optional(),
   /**
+   * External Coding CLI (CLI Delegate) permissions. Everything asks a human
+   * unless relaxed here. Git mutations always ask, whatever this says.
+   */
+  codingCli: z
+    .object({
+      permissions: z
+        .object({
+          /** Run commands that only read (`ls`, `grep`, ...) without asking. */
+          autoApproveReadOnly: z.boolean().default(false),
+          /** `false` lets the CLI edit files inside the task's scope without asking. */
+          requireHumanForWrites: z.boolean().default(true),
+          /** `false` lets the CLI run any non-git-mutating shell command without asking. */
+          requireHumanForShell: z.boolean().default(true),
+        })
+        .optional(),
+    })
+    .optional(),
+  /**
    * Realtime streaming (Phase 2). When `assistantDelta: true`, LLM providers
    * use their native SSE/stream APIs and the orchestrator emits
    * `agent:text_delta` events on the bus as tokens arrive. Purely

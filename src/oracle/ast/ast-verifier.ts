@@ -8,6 +8,8 @@ import type { Evidence, HypothesisTuple, OracleAbstention, OracleResponse } from
 
 const BASE_RATE = 0.5;
 const TTL_MS = 300_000;
+/** What the TypeScript parser understands. */
+const PARSEABLE = /\.([cm]?[jt]sx?|json)$/i;
 
 /**
  * AST Verifier — uses TypeScript Compiler API for deterministic AST analysis.
@@ -174,6 +176,16 @@ export function verify(hypothesis: HypothesisTuple): OracleResponse {
   // Resolve target against workspace if relative
   const filePath = isAbsolute(hypothesis.target) ? hypothesis.target : resolve(hypothesis.workspace, hypothesis.target);
   const context = hypothesis.context ?? {};
+
+  // A2: a README is not broken TypeScript. Nothing here can judge other languages.
+  if (!PARSEABLE.test(filePath)) {
+    return {
+      type: 'abstained',
+      reason: 'out_of_domain',
+      oracleName: 'ast',
+      durationMs: Math.round(performance.now() - startTime),
+    };
+  }
 
   try {
     const sf = parseFile(filePath);

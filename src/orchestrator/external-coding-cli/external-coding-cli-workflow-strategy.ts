@@ -14,6 +14,7 @@
 import type { WorkflowMetadata, WorkflowRegistry } from '../workflow/workflow-registry.ts';
 import type { ExternalCodingCliController } from './external-coding-cli-controller.ts';
 import type {
+  ApprovalPolicyRequest,
   CodingCliCapabilities,
   CodingCliProviderId,
   CodingCliResult,
@@ -45,13 +46,8 @@ export interface CodingCliWorkflowStep {
   sessionId?: string;
   providerId?: CodingCliProviderId;
   mode?: 'headless' | 'interactive' | 'auto';
-  approvalPolicy?: Partial<{
-    autoApproveReadOnly: boolean;
-    requireHumanForWrites: boolean;
-    requireHumanForShell: boolean;
-    requireHumanForGit: boolean;
-    allowDangerousSkipPermissions: boolean;
-  }>;
+  /** May tighten the operator's `codingCli.permissions`, never loosen them. */
+  approvalPolicy?: ApprovalPolicyRequest;
   allowedScope?: string[];
   forbiddenScope?: string[];
   timeoutMs?: number;
@@ -103,13 +99,7 @@ export class CodingCliWorkflowStrategy {
           timeoutMs: step.timeoutMs ?? 15 * 60 * 1000,
           idleTimeoutMs: step.idleTimeoutMs ?? 2 * 60 * 1000,
           maxOutputBytes: step.maxOutputBytes ?? 4 * 1024 * 1024,
-          approvalPolicy: {
-            autoApproveReadOnly: step.approvalPolicy?.autoApproveReadOnly ?? false,
-            requireHumanForWrites: step.approvalPolicy?.requireHumanForWrites ?? true,
-            requireHumanForShell: step.approvalPolicy?.requireHumanForShell ?? true,
-            requireHumanForGit: step.approvalPolicy?.requireHumanForGit ?? true,
-            allowDangerousSkipPermissions: step.approvalPolicy?.allowDangerousSkipPermissions ?? false,
-          },
+          approvalPolicy: step.approvalPolicy,
         },
         step.providerId,
       );

@@ -117,6 +117,31 @@ export const ApprovalPolicySchema = z.object({
 });
 export type ApprovalPolicy = z.infer<typeof ApprovalPolicySchema>;
 
+/** What a caller may ask for. No defaults, so "not specified" stays distinguishable from "strict". */
+export const ApprovalPolicyRequestSchema = z.object({
+  autoApproveReadOnly: z.boolean().optional(),
+  requireHumanForWrites: z.boolean().optional(),
+  requireHumanForShell: z.boolean().optional(),
+  requireHumanForGit: z.boolean().optional(),
+  allowDangerousSkipPermissions: z.boolean().optional(),
+});
+export type ApprovalPolicyRequest = z.infer<typeof ApprovalPolicyRequestSchema>;
+
+/**
+ * The policy a task actually runs under. The operator's config sets the
+ * limits; a task can tighten them but never loosen them (A6).
+ */
+export function resolveApprovalPolicy(operator: ApprovalPolicy, task: ApprovalPolicyRequest = {}): ApprovalPolicy {
+  return {
+    autoApproveReadOnly: operator.autoApproveReadOnly && task.autoApproveReadOnly !== false,
+    requireHumanForWrites: operator.requireHumanForWrites || task.requireHumanForWrites === true,
+    requireHumanForShell: operator.requireHumanForShell || task.requireHumanForShell === true,
+    requireHumanForGit: operator.requireHumanForGit || task.requireHumanForGit === true,
+    allowDangerousSkipPermissions:
+      operator.allowDangerousSkipPermissions && task.allowDangerousSkipPermissions === true,
+  };
+}
+
 export const CodingCliTaskSchema = z.object({
   taskId: z.string().min(1),
   rootGoal: z.string().min(1),
@@ -161,6 +186,12 @@ export const CodingCliTaskSchema = z.object({
   correlationId: z.string().optional(),
 });
 export type CodingCliTask = z.infer<typeof CodingCliTaskSchema>;
+
+/** A task as callers submit it, before the operator's policy is applied. */
+export const CodingCliTaskRequestSchema = CodingCliTaskSchema.extend({
+  approvalPolicy: ApprovalPolicyRequestSchema.optional(),
+});
+export type CodingCliTaskRequest = z.infer<typeof CodingCliTaskRequestSchema>;
 
 export const CodingCliSessionConfigSchema = CodingCliTaskSchema;
 export type CodingCliSessionConfig = CodingCliTask;
@@ -399,10 +430,12 @@ export type CodingCliParsedEvent =
   | { kind: 'checkpoint'; label: string; detail?: string }
   | { kind: 'decision'; decision: string; rationale: string; alternatives: string[] }
   | { kind: 'result'; result: CodingCliResult }
+  /** The CLI finished answering; a headless run has nothing left to send it. */
+  | { kind: 'turn_completed' }
   | { kind: 'provider_session'; providerSessionId: string };
 
 export interface ParseContext {
-  /** Accumulated bytes so the parser can match across chunks. */
+  /** Accumulated bytes so the parser can match across chunks. Owned by the adapter's parser. */
   buffer: string;
   /** Most-recent provider-native session id (if any). */
   providerSessionId?: string;
@@ -417,6 +450,10 @@ export interface CodingCliApprovalRequest {
   scope: 'tool' | 'edit' | 'shell' | 'git' | 'unknown';
   summary: string;
   detail: string;
+  /** Exact shell command, when the provider reports one. Policy reads this; `detail` is for people. */
+  command?: string;
+  /** File an `edit` would change, absolute or relative to the task's cwd. */
+  path?: string;
   /** Provider-native data the adapter needs to send back the response. */
   providerData: Record<string, unknown>;
 }

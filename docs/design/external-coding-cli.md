@@ -86,15 +86,27 @@ The Claude adapter's `setupHookBridge` writes a temp `settings.json` and a shim 
 
 ## Approval policy chain (deterministic)
 
-In order:
+Claude Code runs with `--permission-prompt-tool stdio`: it sends each permission prompt as a `control_request` on stdout and waits for Vinyan's `control_response` on stdin, in headless runs too. First match wins:
 
-1. `allowDangerousSkipPermissions: true` at task level → auto-approve (operator-explicit YOLO).
-2. Git mutations (`git commit/push/tag/...` etc) → require human, **regardless** of any other config (matches `~/.claude/CLAUDE.md` hard rule).
-3. `requireHumanForShell` + scope=shell → require human, unless command is read-only AND `autoApproveReadOnly` is true.
-4. `requireHumanForWrites` + scope ∈ {edit, tool} → require human.
-5. Default: require human (default-deny posture).
+1. Edit of an evaluator file or a `forbiddenScope` path → refused. No one can approve it through the CLI.
+2. `allowDangerousSkipPermissions` → auto-approve. Not settable from `vinyan.json`.
+3. An earlier request in this session timed out → refused at once, instead of waiting again for each action.
+4. Git mutations (`git commit/push/tag/...`, anywhere in the command) → human, **regardless** of any other config.
+5. Shell → auto-approve if `requireHumanForShell` is `false`, or if `autoApproveReadOnly` is `true` and the command only reads.
+6. Edit → auto-approve if `requireHumanForWrites` is `false`, the file (symlinks resolved) is inside `cwd` and `allowedScope`, and it does not configure git, CI or the CLI (`.git`, `.github`, `.husky`, `.claude`, `.mcp.json`).
+7. Everything else → human.
 
-`auto-approve` requests are NEVER prompted to the user. `require-human` requests block on `ApprovalGate.requestApproval`, which is resolved by the API/TUI/operator. Timeouts auto-reject.
+The operator sets this in `vinyan.json`, which neither a Worker nor a CLI Delegate can change:
+
+```json
+{ "codingCli": { "permissions": { "requireHumanForWrites": false } } }
+```
+
+The defaults ask a human for everything. A task's own `approvalPolicy` can tighten the operator's policy but not loosen it.
+
+Human requests go through `ApprovalGate`: answer with `POST /sessions/:id/approve|reject`, `POST /api/v1/tasks/:id/approval` or the TUI. They time out after 5 minutes and count as refused. `vinyan run` has no prompt for them, so an unattended run needs the setting above. A run with refused actions ends as `failed` with the reason, unless the CLI reports that it finished another way.
+
+Claude Code only asks about what its own settings do not already allow. Rules in the user's or project's `.claude/settings.json` still apply and Vinyan does not see those actions beforehand; the checks after the run still cover them.
 
 ## Result contract
 
@@ -172,6 +184,8 @@ Every payload extends `CodingCliEventBase` (taskId + sessionId + codingCliSessio
 Migration `024_coding_cli.ts` adds four tables: `coding_cli_sessions`, `coding_cli_events`, `coding_cli_approvals`, `coding_cli_decisions`. Sessions upsert on update; events/approvals/decisions are append-only.
 
 ## Configuration
+
+Only `codingCli.permissions` (`autoApproveReadOnly`, `requireHumanForWrites`, `requireHumanForShell`) is read from `vinyan.json` today. The other fields are the built-in defaults:
 
 ```ts 
 codingCli: {

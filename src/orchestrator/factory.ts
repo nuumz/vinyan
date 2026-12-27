@@ -1686,7 +1686,9 @@ export function createOrchestrator(config: OrchestratorConfig): Orchestrator {
       if (db) {
         codingCliStoreInstance = new CodingCliStore(db.getDb());
       }
-      const cliConfig = CodingCliConfigSchema.parse({});
+      const cliConfig = CodingCliConfigSchema.parse({
+        permissions: loadConfig(workspace).codingCli?.permissions,
+      });
       codingCliController = new ExternalCodingCliController({
         bus,
         approvalGate,

@@ -7,7 +7,10 @@
  *   - Medium (0.2–0.4): structural oracle verification
  *   - High (≥0.4): full test suite
  *
- * Lifecycle: probation (10 sessions) → active → demoted
+ * Lifecycle: probation (10 verified uses) → active → demoted
+ *   - A probation skill is offered to tasks as an unproven approach; that is
+ *     how it earns promotion.
+ *   - An active skill whose files changed goes back on trial for one use.
  *
  * Source of truth: spec/tdd.md §12B (Skill Formation), Phase 2.5
  */
@@ -16,6 +19,11 @@ import { createHash } from 'crypto';
 import { existsSync, readFileSync } from 'fs';
 import { resolve } from 'path';
 import type { SkillStore } from '../db/skill-store.ts';
+import {
+  APPROACH_SIMILARITY_THRESHOLD,
+  jaccardSimilarity,
+  normalizeApproach,
+} from '../sleep-cycle/approach-similarity.ts';
 import type { CachedSkill, ExtractedPattern } from './types.ts';
 
 export interface SkillManagerConfig {
@@ -75,6 +83,24 @@ export class SkillManager {
   }
 
   /**
+   * Pick the skill to offer a task, or null.
+   *
+   * The task type's own skill comes first, including one on probation. The
+   * returned `status` says how far to trust it for this use: `active` means
+   * proven and fresh, `probation` means on trial. A fuzzy match (borrowed from
+   * a similar task type) carries `confidence` and is dropped when stale.
+   */
+  select(taskSignature: string, agentId?: string): CachedSkill | null {
+    const own = this.store.findBySignature(taskSignature, agentId ?? this.agentId);
+    if (own && own.status !== 'demoted') {
+      const stale = own.status === 'active' && !this.verify(own).valid;
+      return stale ? { ...own, status: 'probation', probationRemaining: 1 } : own;
+    }
+    const borrowed = this.match(taskSignature, agentId);
+    return borrowed && this.verify(borrowed).valid ? borrowed : null;
+  }
+
+  /**
    * PH3.4: Cross-Task Skill Generalization — fuzzy matching.
    * Matches on same action verb and overlapping file extensions.
    * Only considers active skills with successRate >= 0.8.
@@ -108,6 +134,20 @@ export class SkillManager {
       if (!best || skill.successRate > best.successRate) best = skill;
     }
     return best;
+  }
+
+  /**
+   * True when a probation or active skill already teaches this pattern's approach.
+   *
+   * The sleep cycle mines overlapping trace windows, so it reports the same
+   * winner repeatedly. Creating the skill again would reset the trust it earned.
+   */
+  holds(pattern: ExtractedPattern): boolean {
+    const existing = this.store.findBySignature(pattern.taskTypeSignature, this.agentId);
+    if (!existing || existing.status === 'demoted' || !pattern.approach) return false;
+    // Approaches are free text; compare them the way the sleep cycle clusters them.
+    const similarity = jaccardSimilarity(normalizeApproach(existing.approach), normalizeApproach(pattern.approach));
+    return similarity >= APPROACH_SIMILARITY_THRESHOLD;
   }
 
   /**
@@ -149,7 +189,7 @@ export class SkillManager {
    *
    * Note: verificationProfile governs this freshness check only.
    * The oracle gate selects and runs oracles independently (core-loop Step 5).
-   * Dep-cone is frozen at skill creation; stale hashes trigger demotion via reVerifyStaleSkills().
+   * Dep-cone is frozen at skill creation; stale hashes put the skill back on trial (select, reVerifyStaleSkills).
    */
   verify(skill: CachedSkill): { valid: boolean; reason?: string } {
     // All profiles check dep cone hashes
@@ -179,9 +219,13 @@ export class SkillManager {
   /**
    * Record the outcome of using a skill.
    * Ticks probation counter, promotes to active, or demotes on failure.
+   *
+   * A fuzzy match was used outside its own task type, so the outcome counts as
+   * a use but says nothing about whether the skill works where it was learned.
    */
   recordOutcome(skill: CachedSkill, success: boolean): void {
     this.store.incrementUsage(skill.taskSignature);
+    if (skill.confidence !== undefined) return;
 
     if (!success) {
       // Failure → demote immediately
@@ -205,21 +249,21 @@ export class SkillManager {
 
   /**
    * Re-verify active skills whose dep-cone files have changed.
-   * Demotes stale skills so they don't produce incorrect L0 reflex shortcuts.
+   * Puts stale skills back on trial: one verified use restores them.
    * Called periodically by the Sleep Cycle (GAP-9).
    */
-  reVerifyStaleSkills(): { checked: number; demoted: number } {
+  reVerifyStaleSkills(): { checked: number; returnedToTrial: number } {
     // Sleep cycle verification is fleet-wide, not per-agent
     const activeSkills = this.store.findActive();
     let checked = 0;
-    let demoted = 0;
+    let returnedToTrial = 0;
 
     for (const skill of activeSkills) {
       checked++;
       const result = this.verify(skill);
       if (!result.valid) {
-        this.store.updateStatus(skill.taskSignature, 'demoted');
-        demoted++;
+        this.store.updateStatus(skill.taskSignature, 'probation', 1);
+        returnedToTrial++;
       } else {
         // Refresh hashes and timestamp
         this.store.updateDepConeHashes(
@@ -229,7 +273,7 @@ export class SkillManager {
       }
     }
 
-    return { checked, demoted };
+    return { checked, returnedToTrial };
   }
 
   /**

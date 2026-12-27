@@ -36,6 +36,7 @@ import { migration040 } from './040_skill_admission_audit.ts';
 import { migration041 } from './041_role_protocol_run.ts';
 import { migration042 } from './042_persona_fact_citations.ts';
 import { migration043 } from './043_reality_anchor_audit.ts';
+import { migration044 } from './044_sleep_cycle_started_at.ts';
 import type { Migration } from './migration-runner.ts';
 
 /** All migrations in version order. */
@@ -51,4 +52,5 @@ export const ALL_MIGRATIONS: Migration[] = [
   migration041,
   migration042,
   migration043,
+  migration044,
 ];

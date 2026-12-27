@@ -37,6 +37,8 @@ import { executePredictPhase } from './phases/phase-predict.ts';
 import { executeSpecPhase } from './phases/phase-spec.ts';
 import { executeVerifyPhase } from './phases/phase-verify.ts';
 import type { PhaseContext } from './phases/types.ts';
+import { computeTaskSignature } from './prediction/self-model.ts';
+import { isProvenSkill, TRIAL_SKILL_CONFIDENCE } from './skill-hints.ts';
 import { isTracePersistenceError } from './trace-collector.ts';
 import type {
   CachedSkill,
@@ -3050,19 +3052,22 @@ async function executeTaskCore(
         // Phase 3: skill lookup is scoped by persona. A `developer` task sees
         // developer-owned skills (+ legacy shared), never another persona's
         // private skills.
+        // Each attempt selects again: a skill that failed the previous attempt
+        // is demoted and must not take credit for this one.
+        workingMemory.removeHypotheses('cached-skill');
         if (deps.skillManager && routing.level <= 1) {
-          const fp = (input.targetFiles ?? []).sort().join(',') || '*';
-          const taskSig = `${input.goal.slice(0, 50)}::${fp}`;
-          const skill = deps.skillManager.match(taskSig, input.agentId);
-          if (skill) {
-            const check = deps.skillManager.verify(skill);
-            if (check.valid) {
-              matchedSkill = skill;
-              workingMemory.addHypothesis(`Proven approach: ${skill.approach}`, skill.successRate, 'cached-skill');
-              deps.bus?.emit('skill:match', { taskId: input.id, skill });
-            } else {
-              deps.bus?.emit('skill:miss', { taskId: input.id, taskSignature: taskSig });
-            }
+          const taskSig = computeTaskSignature(input);
+          matchedSkill = deps.skillManager.select(taskSig, input.agentId);
+          if (matchedSkill) {
+            const proven = isProvenSkill(matchedSkill);
+            workingMemory.addHypothesis(
+              `${proven ? 'Proven approach' : 'Unproven approach, on trial'}: ${matchedSkill.approach}`,
+              proven ? matchedSkill.successRate : Math.min(matchedSkill.successRate, TRIAL_SKILL_CONFIDENCE),
+              'cached-skill',
+            );
+            deps.bus?.emit('skill:match', { taskId: input.id, skill: matchedSkill });
+          } else {
+            deps.bus?.emit('skill:miss', { taskId: input.id, taskSignature: taskSig });
           }
         }
 
@@ -3936,10 +3941,12 @@ async function executeTaskCore(
               });
           }
 
-          // ── Skill outcome: success ──
-          if (matchedSkill && deps.skillManager) {
-            deps.skillManager.recordOutcome(matchedSkill, true);
-            deps.bus?.emit('skill:outcome', { taskId: input.id, skill: matchedSkill, success: true });
+          // ── Skill outcome ──
+          // A run that proposed no change (every L0 run, which calls no LLM)
+          // is no evidence for the approach. One that could not be committed failed.
+          if (matchedSkill && deps.skillManager && workerResult.mutations.length > 0) {
+            deps.skillManager.recordOutcome(matchedSkill, !anyRejected);
+            deps.bus?.emit('skill:outcome', { taskId: input.id, skill: matchedSkill, success: !anyRejected });
           }
 
           serializeApproachesToStore(workingMemory, input, deps);

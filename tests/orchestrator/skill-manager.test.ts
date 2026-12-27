@@ -139,6 +139,26 @@ describe('SkillManager', () => {
     expect(demoted.status).toBe('demoted');
   });
 
+  test('select offers a probation skill, and never a demoted one', () => {
+    const manager = new SkillManager({ skillStore: store, workspace: tempDir });
+    const skill = manager.createFromPattern(makePattern(), 0.1, {});
+    expect(manager.select(skill.taskSignature)).toMatchObject({ approach: 'direct-edit', status: 'probation' });
+
+    manager.recordOutcome(skill, false);
+    expect(manager.select(skill.taskSignature)).toBeNull();
+  });
+
+  test('failing on a borrowed task type does not demote the skill where it was learned', () => {
+    const manager = new SkillManager({ skillStore: store, workspace: tempDir });
+    manager.createFromPattern(makePattern({ taskTypeSignature: 'refactor::ts::small' }), 0.1, {});
+    store.updateStatus('refactor::ts::small', 'active', 0);
+
+    const borrowed = manager.select('refactor::ts::medium');
+    expect(borrowed).toMatchObject({ taskSignature: 'refactor::ts::small', confidence: 0.4 });
+    manager.recordOutcome(borrowed!, false);
+    expect(store.findBySignature('refactor::ts::small')).toMatchObject({ status: 'active', usageCount: 1 });
+  });
+
   test('hashContent produces consistent hashes', () => {
     const h1 = hashContent('hello world');
     const h2 = hashContent('hello world');

@@ -18,7 +18,7 @@
 import { createHash } from 'crypto';
 import { existsSync, readFileSync } from 'fs';
 import { resolve } from 'path';
-import type { SkillStore } from '../db/skill-store.ts';
+import { BORROWED_SKILL_CONFIDENCE, isRelatedTaskType, type SkillStore } from '../db/skill-store.ts';
 import {
   APPROACH_SIMILARITY_THRESHOLD,
   jaccardSimilarity,
@@ -78,7 +78,7 @@ export class SkillManager {
 
     // PH3.4: fuzzy fallback — same verb + overlapping file extensions
     const fuzzy = this.fuzzyMatch(taskSignature, scope);
-    if (fuzzy) return { ...fuzzy, confidence: 0.4 };
+    if (fuzzy) return { ...fuzzy, confidence: BORROWED_SKILL_CONFIDENCE };
     return null;
   }
 
@@ -106,13 +106,7 @@ export class SkillManager {
    * Only considers active skills with successRate >= 0.8.
    */
   fuzzyMatch(taskSignature: string, agentId?: string): CachedSkill | null {
-    const parts = taskSignature.split('::');
-    const verb = parts[0];
-    const exts = parts[1];
-    if (!verb || !exts) return null;
-
     const scope = agentId ?? this.agentId;
-    const targetExts = new Set(exts.split(','));
     const candidates = this.store.findActive(scope);
 
     let best: CachedSkill | null = null;
@@ -120,13 +114,7 @@ export class SkillManager {
       // Skip exact match (already checked above)
       if (skill.taskSignature === taskSignature) continue;
 
-      const sParts = skill.taskSignature.split('::');
-      const sVerb = sParts[0];
-      const sExts = sParts[1];
-      if (sVerb !== verb || !sExts) continue;
-
-      const overlap = sExts.split(',').some((e) => targetExts.has(e));
-      if (!overlap) continue;
+      if (!isRelatedTaskType(taskSignature, skill.taskSignature)) continue;
 
       // Require high success rate for fuzzy matches
       if (skill.successRate < 0.8) continue;
@@ -222,8 +210,14 @@ export class SkillManager {
    *
    * A fuzzy match was used outside its own task type, so the outcome counts as
    * a use but says nothing about whether the skill works where it was learned.
+   *
+   * Tasks run in parallel, so `skill` may be out of date. The stored row decides:
+   * a skill demoted or replaced since it was selected keeps its current state.
    */
   recordOutcome(skill: CachedSkill, success: boolean): void {
+    const stored = this.store.findBySignature(skill.taskSignature);
+    if (!stored || stored.status === 'demoted' || stored.approach !== skill.approach) return;
+
     this.store.incrementUsage(skill.taskSignature);
     if (skill.confidence !== undefined) return;
 
@@ -233,8 +227,8 @@ export class SkillManager {
       return;
     }
 
-    if (skill.status === 'probation') {
-      const remaining = skill.probationRemaining - 1;
+    if (stored.status === 'probation') {
+      const remaining = stored.probationRemaining - 1;
       if (remaining <= 0) {
         // Probation complete → promote to active
         this.store.updateStatus(skill.taskSignature, 'active', 0);

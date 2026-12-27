@@ -46,6 +46,20 @@ describe('RuleStore', () => {
     expect(matched[0]!.id).toBe('r1');
   });
 
+  test('a worker assignment applies only to the task type it was learned on', () => {
+    store.insert(
+      makeRule({
+        condition: {},
+        action: 'assign-worker',
+        parameters: { workerId: 'w-1', taskTypeSignature: 'fix::ts::single' },
+      }),
+    );
+
+    expect(store.findMatching({ filePattern: 'a.ts', taskTypeSignature: 'fix::ts::single' })).toHaveLength(1);
+    expect(store.findMatching({ filePattern: 'docs/a.md', taskTypeSignature: 'add::md::single' })).toEqual([]);
+    expect(store.findMatching({ filePattern: 'a.ts' })).toEqual([]);
+  });
+
   test('promote-capability rows deserialize but never match online rule context', () => {
     store.insert(
       makeRule({

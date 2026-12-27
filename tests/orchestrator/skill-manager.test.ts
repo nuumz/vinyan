@@ -159,6 +159,31 @@ describe('SkillManager', () => {
     expect(store.findBySignature('refactor::ts::small')).toMatchObject({ status: 'active', usageCount: 1 });
   });
 
+  test('tasks running in parallel each count, and none revives a skill another one demoted', () => {
+    const manager = new SkillManager({ skillStore: store, workspace: tempDir });
+    const { taskSignature } = manager.createFromPattern(makePattern(), 0.1, {});
+
+    const [a, b, c] = [1, 2, 3].map(() => manager.select(taskSignature)!);
+    manager.recordOutcome(a!, true);
+    manager.recordOutcome(b!, true);
+    expect(store.findBySignature(taskSignature)).toMatchObject({ status: 'probation', probationRemaining: 8 });
+
+    const late = manager.select(taskSignature)!;
+    manager.recordOutcome(c!, false);
+    manager.recordOutcome(late, true);
+    expect(store.findBySignature(taskSignature)!.status).toBe('demoted');
+  });
+
+  test('a late failure of a replaced approach does not count against its successor', () => {
+    const manager = new SkillManager({ skillStore: store, workspace: tempDir });
+    const { taskSignature } = manager.createFromPattern(makePattern(), 0.1, {});
+    const old = manager.select(taskSignature)!;
+    manager.createFromPattern(makePattern({ approach: 'extract a helper first' }), 0.1, {});
+
+    manager.recordOutcome(old, false);
+    expect(store.findBySignature(taskSignature)).toMatchObject({ status: 'probation', usageCount: 0 });
+  });
+
   test('hashContent produces consistent hashes', () => {
     const h1 = hashContent('hello world');
     const h2 = hashContent('hello world');

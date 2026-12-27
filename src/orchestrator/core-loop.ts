@@ -1365,7 +1365,10 @@ async function prepareExecution(
   // Evolution Rules (Phase 2.6)
   if (deps.ruleStore) {
     const fp = (input.targetFiles ?? []).sort().join(',') || '*';
-    const matchingRules = deps.ruleStore.findMatching({ filePattern: fp });
+    const matchingRules = deps.ruleStore.findMatching({
+      filePattern: fp,
+      taskTypeSignature: computeTaskSignature(input),
+    });
     if (matchingRules.length > 0) {
       const { resolveRuleConflicts } = await import('../evolution/rule-resolver.ts');
       const { checkSafetyInvariants } = await import('../evolution/safety-invariants.ts');

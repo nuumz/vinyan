@@ -213,6 +213,25 @@ describe('skill learning loop', () => {
     expect(current(o)).toMatchObject({ status: 'demoted', usageCount: 1 });
   });
 
+  test('a retry is not told that the skill which just failed is proven', async () => {
+    const o = start();
+    await learnAs(o, 'active', 0);
+    verdicts = [false, true];
+    await o.executeTask(task({ budget: { maxTokens: 10_000, maxDurationMs: 20_000, maxRetries: 2 } }));
+    const attempts = prompts.filter((p) => p.includes(WINNER));
+    expect(attempts[0]).toContain('proven approach(es)');
+    expect(attempts.slice(1).filter((p) => p.includes('[SKILL HINTS]'))).toEqual([]);
+  });
+
+  test('an unrelated task is not shown the skill', async () => {
+    const o = start();
+    await learnAs(o, 'active', 0);
+    writeFileSync(join(workspace, 'src', 'readme.md'), '# Readme\n');
+    await o.executeTask(task({ goal: 'Explain the readme', targetFiles: ['src/readme.md'] }));
+    expect(prompts.length).toBeGreaterThan(0);
+    expect(promptText()).not.toContain(WINNER);
+  });
+
   test('a run that changed nothing is not evidence that the skill works', async () => {
     const o = start();
     await learnAs(o, 'probation', 5);

@@ -9,6 +9,7 @@
  */
 
 import { simpleGlobMatch } from '../core/glob.ts';
+import { isForTaskType } from '../db/rule-store.ts';
 import type { EvolutionaryRule, ExecutionTrace } from '../orchestrator/types.ts';
 
 export interface BacktestResult {
@@ -120,6 +121,7 @@ export function backtestRule(rule: EvolutionaryRule, traces: ExecutionTrace[]): 
  * Matches rule conditions against trace metadata.
  */
 function wouldRuleApply(rule: EvolutionaryRule, trace: ExecutionTrace): boolean {
+  if (!isForTaskType(rule, trace.taskTypeSignature)) return false;
   const c = rule.condition;
 
   if (c.filePattern) {

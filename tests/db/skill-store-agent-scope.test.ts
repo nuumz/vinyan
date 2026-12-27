@@ -84,4 +84,25 @@ describe('SkillStore agent_id scoping', () => {
     const allActive = store.findActive();
     expect(allActive.length).toBe(3);
   });
+
+  test('findSimilar returns only related skills the persona may see, and marks borrowed ones', () => {
+    store.insert(makeSkill({ taskSignature: 'refactor::ts::small' }));
+    store.insert(makeSkill({ taskSignature: 'refactor::ts,tsx::medium' }));
+    store.insert(makeSkill({ taskSignature: 'refactor::md::small' }));
+    store.insert(makeSkill({ taskSignature: 'fix::ts::small' }));
+    store.insert(makeSkill({ taskSignature: 'refactor::ts::large', agentId: 'someone-else' }));
+
+    const found = store.findSimilar('refactor::ts::small', 5, { agentId: 'me' });
+    expect(found.map((s) => [s.taskSignature, s.confidence])).toEqual([
+      ['refactor::ts::small', undefined],
+      ['refactor::ts,tsx::medium', 0.4],
+    ]);
+  });
+
+  test('findSimilar fills its quota from the skills the caller accepts', () => {
+    store.insert(makeSkill({ taskSignature: 'refactor::ts::small', approach: 'stale' }));
+    store.insert(makeSkill({ taskSignature: 'refactor::ts::medium', approach: 'fresh' }));
+    const found = store.findSimilar('refactor::ts::small', 1, { accept: (s) => s.approach === 'fresh' });
+    expect(found.map((s) => s.approach)).toEqual(['fresh']);
+  });
 });

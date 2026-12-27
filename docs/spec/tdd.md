@@ -2269,6 +2269,7 @@ Promotion rules: probation (10 verified uses) → active → demoted (on the fir
 - A use counts only when the run changed a file. L0 runs call no LLM, so they never count.
 - Mining the same approach again keeps the skill's status. A different approach, or a demoted skill, starts a new probation.
 - A skill borrowed from a similar task type (fuzzy match) is not promoted or demoted by the result.
+- A task type is similar when it has the same verb and a file extension in common. Prompts never show skills from other task types, and never call a borrowed one proven.
 
 **Verification profiles by risk** (replaces blanket hash-only check):
 

@@ -70,7 +70,12 @@ export async function resolveRuntimeSkillHintConstraints(
   if (options.agentMemory) {
     try {
       const sig = computeTaskSignature(options.input);
-      skills.push(...(await options.agentMemory.queryRelatedSkills(sig, { k: options.config.topK })));
+      skills.push(
+        ...(await options.agentMemory.queryRelatedSkills(sig, {
+          k: options.config.topK,
+          agentId: options.input.agentId,
+        })),
+      );
     } catch {
       // Read-only memory failures must not block execution.
     }

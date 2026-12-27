@@ -15,6 +15,8 @@ export interface RuleMatchContext {
   oracleName?: string;
   riskScore?: number;
   modelPattern?: string;
+  /** `computeTaskSignature` of the task. Rules learned for one task type match only with it. */
+  taskTypeSignature?: string;
 }
 
 export class RuleStore {
@@ -102,8 +104,19 @@ export class RuleStore {
 
 // ── Matching logic ───────────────────────────────────────────────────────
 
+/**
+ * A worker is preferred because it did best on one task type. That type is kept
+ * in the rule's parameters, not its condition, so check it here: the condition
+ * is usually empty and would otherwise match every task.
+ */
+export function isForTaskType(rule: EvolutionaryRule, taskTypeSignature: string | undefined): boolean {
+  const learnedOn = rule.action === 'assign-worker' ? rule.parameters.taskTypeSignature : undefined;
+  return learnedOn === undefined || learnedOn === taskTypeSignature;
+}
+
 function matchesContext(rule: EvolutionaryRule, context: RuleMatchContext): boolean {
   if (rule.action === 'promote-capability') return false;
+  if (!isForTaskType(rule, context.taskTypeSignature)) return false;
 
   const c = rule.condition;
 

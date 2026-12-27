@@ -2288,6 +2288,7 @@ export function createOrchestrator(config: OrchestratorConfig): Orchestrator {
       ? new AgentMemoryAPIImpl({
           worldGraph,
           skillStore,
+          skillManager,
           traceStore,
           ruleStore,
           rejectedApproachStore,

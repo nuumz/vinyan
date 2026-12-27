@@ -16,6 +16,7 @@ import type { SkillStore } from '../../db/skill-store.ts';
 import type { TraceStore } from '../../db/trace-store.ts';
 import type { WorldGraph } from '../../world-graph/world-graph.ts';
 import type { SelfModel } from '../core-loop.ts';
+import type { SkillManager } from '../skill-manager.ts';
 import type { CachedSkill, EvolutionaryRule, ExecutionTrace, HistoricalProfile, TaskInput } from '../types.ts';
 import { profileHistory } from '../understanding/historical-profiler.ts';
 import type {
@@ -32,6 +33,8 @@ const MAX_ENTRIES_PER_TASK = 100;
 export interface AgentMemoryDeps {
   worldGraph?: WorldGraph;
   skillStore?: SkillStore;
+  /** Leaves out skills whose files changed since they were last verified. */
+  skillManager?: Pick<SkillManager, 'verify'>;
   traceStore?: TraceStore;
   ruleStore?: RuleStore;
   rejectedApproachStore?: RejectedApproachStore;
@@ -97,16 +100,17 @@ export class AgentMemoryAPIImpl implements AgentMemoryAPI {
   }
 
   async queryRelatedSkills(taskSig: string, opts?: QueryRelatedSkillsOptions): Promise<CachedSkill[]> {
-    return this.withCache('queryRelatedSkills', { taskSig, opts }, async () => {
-      if (!this.deps.skillStore) return [];
-      try {
-        const k = opts?.k ?? 5;
-        return this.deps.skillStore.findSimilar(taskSig, k);
-      } catch (err) {
-        warn('queryRelatedSkills', err);
-        return [];
-      }
-    });
+    // Not cached: a failed attempt demotes its skill, and the retry must see that.
+    if (!this.deps.skillStore) return [];
+    try {
+      return this.deps.skillStore.findSimilar(taskSig, opts?.k ?? 5, {
+        agentId: opts?.agentId,
+        accept: (skill) => this.deps.skillManager?.verify(skill).valid ?? true,
+      });
+    } catch (err) {
+      warn('queryRelatedSkills', err);
+      return [];
+    }
   }
 
   async queryPriorTraces(taskSig: string, opts?: QueryPriorTracesOptions): Promise<ExecutionTrace[]> {

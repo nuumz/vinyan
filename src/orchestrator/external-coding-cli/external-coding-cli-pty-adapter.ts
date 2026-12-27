@@ -69,6 +69,7 @@ export class PipeProcess {
     resolve: (v: { code: number | null; signal: NodeJS.Signals | null }) => void;
   };
   private stdinClosed = false;
+  private idleHolds = 0;
 
   constructor(
     private readonly opts: PipeProcessOptions,
@@ -140,6 +141,23 @@ export class PipeProcess {
     }
   }
 
+  /**
+   * Suspend the idle deadline while the process is waiting on us (e.g. for a
+   * human approval), so its silence is not mistaken for a stall. Call the
+   * returned function once to resume. Holds nest.
+   */
+  holdIdle(): () => void {
+    this.idleHolds += 1;
+    this.armIdleTimer();
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      this.idleHolds -= 1;
+      this.armIdleTimer();
+    };
+  }
+
   closeStdin(): void {
     if (!this.subprocess || this.stdinClosed) return;
     this.stdinClosed = true;
@@ -194,6 +212,8 @@ export class PipeProcess {
         if (chunk.done) break;
         const text = decoder.decode(chunk.value, { stream: true });
         if (!text) continue;
+        // It was slow, not stuck. Without this it could never be written to again.
+        if (this.lifecycle === 'stalled') this.lifecycle = 'running';
         this.armIdleTimer();
         this.capturedBytes += text.length;
         if (channel === 'stdout') {
@@ -215,6 +235,7 @@ export class PipeProcess {
 
   private armIdleTimer(): void {
     if (this.idleTimer) clearTimeout(this.idleTimer);
+    if (this.idleHolds > 0 || this.lifecycle !== 'running') return;
     this.idleTimer = setTimeout(() => {
       if (this.lifecycle !== 'running') return;
       this.lifecycle = 'stalled';

@@ -115,7 +115,7 @@ this, the system can raise its score by editing the scorer (A1).
 |---|---|
 | Worker / Persona commit | `commitArtifacts` preflight rejects the whole batch |
 | Worker tools | `tool-validator` denies `file_write`/`file_edit`; shell commands that rewrite files (`git checkout`, `find -delete`, formatters) need human approval |
-| CLI Delegate | Writes to the live workspace itself, so protected files are snapshotted before the run and restored after it. The run fails and altered versions are kept in `.vinyan/quarantine/<session>/` |
+| CLI Delegate | Edits it asks permission for are refused outright. It can still write to the live workspace by other routes, so protected files are snapshotted before the run and restored after it. The run fails and altered versions are kept in `.vinyan/quarantine/<session>/` |
 
 It applies to any checkout that contains the boundary file, so clones and
 worktrees are covered. In every other workspace only `vinyan.json` is
@@ -233,7 +233,7 @@ The 2026-04-30 self-modification audit identified seven gaps. Status as of 2026-
 | # | Gap | Status |
 |---|---|---|
 | 1 | Activation Protocol | **Partial.** `vinyan serve --watch` exists; default off. State migration + schema-change gating deferred to Phase 7 PR. |
-| 2 | External CLI scope enforcement (`allowedScope`/`forbiddenScope`) | **Partial.** Scopes are passed to the CLI (`--add-dir` and the prompt) but Vinyan does not check them afterwards. Evaluator files are enforced separately (§3.2a). |
+| 2 | External CLI scope enforcement (`allowedScope`/`forbiddenScope`) | **Partial.** Claude Code edits are checked against both scopes before they happen; shell commands and GitHub Copilot are not, and nothing is checked afterwards. Evaluator files are enforced separately (§3.2a). |
 | 3 | Self-application boundary | **Resolved (Phase 6).** Deterministic rule in core-loop ECC dispatch. |
 | 4 | Silent durability after orchestrator-self-mutation | **Resolved (Phase 6).** `commit:dormant_pending_reload` event emitted. |
 | 5 | Skill promotion to source code | **Out of scope.** Distinct architecture problem; SKILL.md → source-bridge requires a separate spec. |

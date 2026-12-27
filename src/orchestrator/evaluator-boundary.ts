@@ -110,7 +110,7 @@ export function findSelfRoot(path: string): string | null {
  * Resolve symlinks in the part of `absPath` that exists, so an in-workspace
  * link cannot give a protected file an unprotected name.
  */
-function canonicalize(absPath: string): string {
+export function canonicalize(absPath: string): string {
   let existing = absPath;
   const missing: string[] = [];
   while (!existsSync(existing)) {

@@ -134,6 +134,8 @@ export class ClaudeCodeAdapter implements CodingCliProviderAdapter {
     args.push('--session-id', this.deriveProviderSessionId(task.taskId));
     if (task.model) args.push('--model', task.model);
     if (task.allowedScope.length > 0) args.push('--add-dir', ...task.allowedScope);
+    // Permission prompts arrive on stdout as `control_request`; Vinyan's policy answers on stdin.
+    args.push('--permission-prompt-tool', 'stdio');
     args.push('--permission-mode', this.derivePermissionMode(task));
     return {
       bin: this.detection.binaryPath,
@@ -163,6 +165,8 @@ export class ClaudeCodeAdapter implements CodingCliProviderAdapter {
     args.push('--session-id', this.deriveProviderSessionId(session.taskId));
     if (session.model) args.push('--model', session.model);
     if (session.allowedScope.length > 0) args.push('--add-dir', ...session.allowedScope);
+    // Permission prompts arrive on stdout as `control_request`; Vinyan's policy answers on stdin.
+    args.push('--permission-prompt-tool', 'stdio');
     args.push('--permission-mode', this.derivePermissionMode(session));
     return {
       bin: this.detection.binaryPath,
@@ -225,24 +229,29 @@ export class ClaudeCodeAdapter implements CodingCliProviderAdapter {
   detectApprovalRequest(_output: string, hookEvent?: HookEvent): CodingCliApprovalRequest | null {
     if (!hookEvent) return null;
     if (hookEvent.hookName !== 'PreToolUse') return null;
-    const tool = hookEvent.toolName ?? 'Tool';
-    const scope = scopeFromTool(tool);
-    return {
-      requestId: `${hookEvent.codingCliSessionId}-${hookEvent.timestamp}`,
-      scope,
-      summary: `Claude Code tool: ${tool}`,
-      detail: JSON.stringify(hookEvent.toolInput ?? {}, null, 2),
-      providerData: { hookEvent },
-    };
+    return approvalRequestFor(
+      `${hookEvent.codingCliSessionId}-${hookEvent.timestamp}`,
+      hookEvent.toolName ?? 'Tool',
+      (hookEvent.toolInput as Record<string, unknown> | undefined) ?? {},
+    );
   }
 
   respondToApproval(request: CodingCliApprovalRequest, decision: ApprovalDecision): CodingCliInput {
-    // Claude Code stream-json: the SDK protocol responds to permission
-    // requests via a permission_response JSON message.
+    const input = (request.providerData.input as Record<string, unknown> | undefined) ?? {};
     const payload = {
-      type: 'permission_response',
-      request_id: request.requestId,
-      decision: decision === 'approved' ? 'allow' : 'deny',
+      type: 'control_response',
+      response: {
+        subtype: 'success',
+        request_id: request.requestId,
+        response:
+          decision === 'approved'
+            ? { behavior: 'allow', updatedInput: input }
+            : {
+                behavior: 'deny',
+                message:
+                  'Vinyan did not approve this action. Do not work around it. If the goal cannot be reached without it, stop and report status "needs_approval" with this action in "blockers".',
+              },
+      },
     };
     return { kind: 'stdin', bytes: `${JSON.stringify(payload)}\n` };
   }
@@ -413,23 +422,16 @@ function parseClaudeStreamJson(ctx: ParseContext, chunk: string): CodingCliParse
         }
         break;
       }
-      case 'hook_event': {
-        const hookName = String(parsed.hook_name ?? '');
-        if (hookName === 'PreToolUse') {
-          const tool = String((parsed.tool as { name?: unknown } | undefined)?.name ?? 'Tool');
-          out.push({
-            kind: 'approval_required',
-            raw: {
-              requestId: String(parsed.request_id ?? `${ctx.providerSessionId ?? ''}-${Date.now()}`),
-              scope: scopeFromTool(tool),
-              summary: `Claude Code tool: ${tool}`,
-              detail: JSON.stringify((parsed.tool as { input?: unknown } | undefined)?.input ?? {}, null, 2),
-              providerData: parsed,
-            },
-          });
-        } else if (hookName === 'Stop' || hookName === 'SubagentStop') {
-          out.push({ kind: 'state', state: 'completed', reason: hookName });
-        }
+      case 'control_request': {
+        const request = parsed.request as
+          | { subtype?: string; tool_name?: string; input?: Record<string, unknown> }
+          | undefined;
+        if (request?.subtype !== 'can_use_tool' || typeof parsed.request_id !== 'string') break;
+        const tool = request.tool_name ?? 'Tool';
+        out.push({
+          kind: 'approval_required',
+          raw: approvalRequestFor(parsed.request_id, tool, request.input ?? {}),
+        });
         break;
       }
       case 'result': {
@@ -441,6 +443,7 @@ function parseClaudeStreamJson(ctx: ParseContext, chunk: string): CodingCliParse
           if (result) out.push({ kind: 'result', result });
           else out.push({ kind: 'output_delta', channel: 'stdout', text });
         }
+        out.push({ kind: 'turn_completed' });
         break;
       }
       default:
@@ -452,10 +455,24 @@ function parseClaudeStreamJson(ctx: ParseContext, chunk: string): CodingCliParse
   return out;
 }
 
+function approvalRequestFor(requestId: string, tool: string, input: Record<string, unknown>): CodingCliApprovalRequest {
+  const text = (value: unknown) => (typeof value === 'string' ? value : undefined);
+  const scope = scopeFromTool(tool);
+  return {
+    requestId,
+    scope,
+    summary: `Claude Code tool: ${tool}`,
+    detail: JSON.stringify(input, null, 2),
+    ...(scope === 'shell' ? { command: text(input.command) } : {}),
+    ...(scope === 'edit' ? { path: text(input.file_path) ?? text(input.notebook_path) } : {}),
+    providerData: { input },
+  };
+}
+
 function scopeFromTool(toolName: string): CodingCliApprovalRequest['scope'] {
   const lower = toolName.toLowerCase();
   if (lower === 'bash' || lower === 'shell') return 'shell';
-  if (lower === 'edit' || lower === 'write' || lower === 'multiedit') return 'edit';
+  if (lower === 'edit' || lower === 'write' || lower === 'multiedit' || lower === 'notebookedit') return 'edit';
   if (lower.includes('git')) return 'git';
   return 'tool';
 }

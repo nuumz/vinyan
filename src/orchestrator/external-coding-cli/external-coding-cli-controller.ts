@@ -34,8 +34,10 @@ import {
   type CodingCliResult,
   type CodingCliSessionRecord,
   type CodingCliTask,
+  type CodingCliTaskRequest,
   CodingCliTaskSchema,
   isTerminalState,
+  resolveApprovalPolicy,
 } from './types.ts';
 
 export interface CodingCliSessionStore {
@@ -184,8 +186,11 @@ export class ExternalCodingCliController {
 
   // ── Session creation ──────────────────────────────────────────────────
 
-  async createSession(taskInput: CodingCliTask, providerId?: CodingCliProviderId): Promise<CodingCliSession> {
-    const task = CodingCliTaskSchema.parse(taskInput);
+  async createSession(taskInput: CodingCliTaskRequest, providerId?: CodingCliProviderId): Promise<CodingCliSession> {
+    const task = CodingCliTaskSchema.parse({
+      ...taskInput,
+      approvalPolicy: resolveApprovalPolicy(this.options.config.permissions, taskInput.approvalPolicy),
+    });
     const targetProvider =
       providerId ??
       task.providerId ??
@@ -271,7 +276,7 @@ export class ExternalCodingCliController {
   // ── Headless run with verification ────────────────────────────────────
 
   async runHeadless(
-    taskInput: CodingCliTask,
+    taskInput: CodingCliTaskRequest,
     providerId?: CodingCliProviderId,
   ): Promise<{
     session: CodingCliSession;
@@ -492,7 +497,7 @@ export class ExternalCodingCliController {
  * "no result envelope emitted" makes the system unusable in practice.
  *
  * Synthesis rules:
- *   - status: 'partial' (NEVER 'completed' — only Vinyan's verifier can
+ *   - status: 'needs_approval' when an action was refused, else 'partial' (NEVER 'completed' — only Vinyan's verifier can
  *     promote to completed via A1).
  *   - claimedPassed: false (we cannot infer pass/fail without the
  *     envelope; let the verifier decide).
@@ -525,8 +530,11 @@ function synthesizeClaimFromSession(
     return null;
   }
 
+  // Refused an action and never said how it ended: that is not a finished run.
+  const refused = session.refusedApprovals();
+
   return {
-    status: 'partial',
+    status: refused.length > 0 ? 'needs_approval' : 'partial',
     providerId: session.adapterId as CodingCliProviderId,
     summary: summary || '(CLI did not emit a structured result envelope; synthesized claim from observed activity)',
     changedFiles,
@@ -534,7 +542,7 @@ function synthesizeClaimFromSession(
     testsRun: [],
     decisions: [],
     verification: { claimedPassed: false, details: 'synthesized — CLI did not self-report verification status' },
-    blockers: [],
+    blockers: refused,
     requiresHumanReview: true,
   };
 }

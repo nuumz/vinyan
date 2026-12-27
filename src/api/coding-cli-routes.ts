@@ -17,7 +17,7 @@
 import { z } from 'zod';
 import type { CodingCliStore } from '../db/coding-cli-store.ts';
 import type { ExternalCodingCliController } from '../orchestrator/external-coding-cli/index.ts';
-import { CodingCliTaskSchema, PROVIDER_IDS } from '../orchestrator/external-coding-cli/types.ts';
+import { CodingCliTaskRequestSchema, PROVIDER_IDS } from '../orchestrator/external-coding-cli/types.ts';
 
 export interface CodingCliRouteDeps {
   controller: ExternalCodingCliController;
@@ -25,7 +25,7 @@ export interface CodingCliRouteDeps {
 }
 
 const SessionRequestSchema = z.object({
-  task: CodingCliTaskSchema,
+  task: CodingCliTaskRequestSchema,
   providerId: z.enum(PROVIDER_IDS).optional(),
   /** When `true`, controller.runHeadless is used instead of starting interactive. */
   headless: z.boolean().default(false),
@@ -45,7 +45,7 @@ const CancelSchema = z.object({
 });
 
 const HeadlessRunSchema = z.object({
-  task: CodingCliTaskSchema,
+  task: CodingCliTaskRequestSchema,
   providerId: z.enum(PROVIDER_IDS).optional(),
 });
 

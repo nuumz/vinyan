@@ -51,6 +51,10 @@ export class CodingCliSession {
   private finalResult: CodingCliResult | null = null;
   private filesChanged = new Set<string>();
   private commandsRequested: string[] = [];
+  private approvalsPending = 0;
+  private approvalsRefused: string[] = [];
+  /** An approval timed out, so nobody is there to answer the next one. */
+  private unattended = false;
   private timings: SessionTimings;
 
   constructor(id: string, task: CodingCliTask, deps: SessionDeps) {
@@ -87,6 +91,11 @@ export class CodingCliSession {
 
   commands(): string[] {
     return [...this.commandsRequested];
+  }
+
+  /** What the CLI asked to do and was not allowed to. */
+  refusedApprovals(): string[] {
+    return [...this.approvalsRefused];
   }
 
   pidOrNull(): number | null {
@@ -142,6 +151,9 @@ export class CodingCliSession {
       this.transition('failed', `runtime error: ${(err as Error).message}`);
       this.timings.endedAt = Date.now();
       return { result: null, stdout: '', stderr: (err as Error).message, exitCode: null };
+    } finally {
+      // The process is gone: nobody should be asked to approve its actions any more.
+      this.deps.approvalBridge.cancelPendingForSession(this.id);
     }
     if (outcome.result) {
       this.finalResult = outcome.result;
@@ -255,6 +267,8 @@ export class CodingCliSession {
       onTimeout: () => this.handleTimeout(),
       onStateChange: (state, reason) => this.transition(state, reason),
       onApprovalDetected: async (request) => {
+        this.approvalsPending += 1;
+        this.transition('waiting-approval', request.summary);
         const resolution = await this.deps.approvalBridge.request(
           {
             taskId: this.task.taskId,
@@ -262,9 +276,19 @@ export class CodingCliSession {
             codingCliSessionId: this.id,
             providerId: this.deps.adapter.id,
             state: this.state(),
+            policy: this.task.approvalPolicy,
+            workspace: this.task,
+            unattended: this.unattended,
           },
           request,
         );
+        this.approvalsPending -= 1;
+        if (this.approvalsPending === 0) this.transition('running', `approval ${resolution.decision}`);
+        if (resolution.decision === 'rejected') {
+          const target = request.path ?? request.command;
+          this.approvalsRefused.push(`${request.summary}${target ? ` ${target}` : ''} (${resolution.reason})`);
+          this.unattended ||= resolution.decidedBy === 'timeout';
+        }
         if (this.interactiveHandle) {
           await this.interactiveHandle.respondToApproval(request, resolution.decision);
         }
@@ -276,6 +300,7 @@ export class CodingCliSession {
   private handleParsedEvent(evt: CodingCliParsedEvent): void {
     const base = this.eventBase();
     this.timings.lastOutputAt = base.ts;
+    if (this.state() === 'stalled') this.transition('running', 'output resumed');
     switch (evt.kind) {
       case 'output_delta':
         this.deps.bus.emit('coding-cli:output_delta', {
@@ -353,6 +378,7 @@ export class CodingCliSession {
         });
         break;
       case 'approval_required':
+      case 'turn_completed':
         break;
       case 'provider_session':
         this.recordProviderSession(evt.providerSessionId);

@@ -58,7 +58,7 @@ export class CodingCliRunner {
     const startedAt = Date.now();
     const ctx: ParseContext = { buffer: '' };
     const initialPrompt = this.adapter.formatInitialPrompt(task);
-    const proc = this.spawnAndWire(cmd, ctx, events, {
+    const proc = this.spawnAndWire(cmd, ctx, cmd.stdinPersistent ? this.answeringEvents(events, () => proc) : events, {
       idleTimeoutMs: task.idleTimeoutMs,
       timeoutMs: task.timeoutMs,
       maxOutputBytes: task.maxOutputBytes,
@@ -67,7 +67,8 @@ export class CodingCliRunner {
     if (!writeOk) {
       proc.kill('SIGTERM');
     }
-    proc.closeStdin();
+    // A CLI that asks permission over stdin needs it open until it is done.
+    if (!cmd.stdinPersistent) proc.closeStdin();
     const exit = await proc.wait();
     const durationMs = Date.now() - startedAt;
     const stdout = proc.stdout();
@@ -76,6 +77,34 @@ export class CodingCliRunner {
       this.adapter.parseFinalResult(stdout) ?? parseFinalResult(stdout, { expectedProviderId: this.adapter.id });
     events.onProcessExit?.(exit.code, exit.signal);
     return { exitCode: exit.code, signal: exit.signal, stdout, stderr, result, durationMs };
+  }
+
+  /**
+   * A headless run has no session handle to reply through, so answer
+   * permission requests here, and close stdin once the CLI has finished.
+   */
+  private answeringEvents(events: RunnerEvents, process: () => PipeProcess): RunnerEvents {
+    return {
+      ...events,
+      onParsedEvent: (evt) => {
+        if (evt.kind === 'turn_completed') process().closeStdin();
+        events.onParsedEvent?.(evt);
+      },
+      onApprovalDetected: async (request) => {
+        const resumeIdle = process().holdIdle();
+        let decision: 'approved' | 'rejected' = 'rejected';
+        try {
+          decision = (await events.onApprovalDetected?.(request)) ?? 'rejected';
+        } catch (err) {
+          // No decision is a refusal; leaving the CLI unanswered would hang it.
+          console.warn(`[vinyan] coding-cli approval failed, refusing: ${(err as Error).message}`);
+        }
+        const reply = this.adapter.respondToApproval(request, decision);
+        if (reply.kind === 'stdin') await process().write(reply.bytes);
+        resumeIdle();
+        return decision;
+      },
+    };
   }
 
   startInteractive(task: CodingCliTask, events: RunnerEvents = {}): InteractiveSessionHandle {
@@ -95,6 +124,8 @@ export class CodingCliRunner {
     events: RunnerEvents,
     timing: { idleTimeoutMs: number; timeoutMs: number; maxOutputBytes: number },
   ): PipeProcess {
+    // Separate buffers: a stderr chunk landing mid-line would corrupt a stdout message.
+    const stderrCtx: ParseContext = { buffer: '' };
     const proc = new PipeProcess(
       {
         bin: cmd.bin,
@@ -106,8 +137,8 @@ export class CodingCliRunner {
         maxOutputBytes: timing.maxOutputBytes,
       },
       {
-        onStdout: (text) => this.handleChunk(text, 'stdout', ctx, events),
-        onStderr: (text) => this.handleChunk(text, 'stderr', ctx, events),
+        onStdout: (text) => this.handleChunk(text, ctx, events),
+        onStderr: (text) => this.handleChunk(text, stderrCtx, events),
         onExit: (code, signal) => events.onProcessExit?.(code, signal),
         onStalled: (idleMs) => events.onStalled?.(idleMs),
         onTimeout: () => events.onTimeout?.(),
@@ -118,8 +149,7 @@ export class CodingCliRunner {
     return proc;
   }
 
-  private handleChunk(chunk: string, channel: 'stdout' | 'stderr', ctx: ParseContext, events: RunnerEvents): void {
-    ctx.buffer += chunk;
+  private handleChunk(chunk: string, ctx: ParseContext, events: RunnerEvents): void {
     const parsed = this.adapter.parseOutputDelta(chunk, ctx);
     for (const evt of parsed) {
       switch (evt.kind) {
@@ -148,7 +178,6 @@ export class CodingCliRunner {
           events.onParsedEvent?.(evt);
       }
     }
-    void channel;
   }
 }
 

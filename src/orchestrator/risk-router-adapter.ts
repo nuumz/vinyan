@@ -297,15 +297,16 @@ function formatNumber(value: number): string {
   return Number.isFinite(value) ? value.toFixed(3) : 'unknown';
 }
 
-/** Extract minimum routing level from constraints array. */
+/**
+ * Extract the minimum routing level from the constraints array. Each entry is a
+ * floor, so the highest one wins: escalation appends its floor to the caller's,
+ * and reading only the first would send an escalated task back to the caller's
+ * level until its time budget runs out.
+ */
 function parseMinRoutingLevel(constraints?: string[]): RoutingLevel | undefined {
-  if (!constraints) return undefined;
-  for (const c of constraints) {
-    const match = c.match(/^MIN_ROUTING_LEVEL:(\d)$/);
-    if (match) {
-      const level = parseInt(match[1]!, 10);
-      if (level >= 0 && level <= 3) return level as RoutingLevel;
-    }
-  }
-  return undefined;
+  const floors = (constraints ?? []).flatMap((c) => {
+    const match = c.match(/^MIN_ROUTING_LEVEL:([0-3])$/);
+    return match ? [Number(match[1])] : [];
+  });
+  return floors.length > 0 ? (Math.max(...floors) as RoutingLevel) : undefined;
 }

@@ -117,6 +117,7 @@ context but should not be cited as authority over the live spec.
 
 ### Guides
 - [`guides/adding-a-specialist.md`](guides/adding-a-specialist.md) — How to add a new specialist agent.
+- [`guides/learning-benchmark.md`](guides/learning-benchmark.md) — How to measure whether learning helps, and how to read the result.
 
 ### Archive (historical / superseded)
 See [`archive/README.md`](archive/README.md) for what's there and why each

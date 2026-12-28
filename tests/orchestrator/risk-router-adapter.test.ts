@@ -43,6 +43,14 @@ describe('RiskRouterImpl', () => {
     expect(decision.level).toBeGreaterThanOrEqual(2);
   });
 
+  test('the highest of several MIN_ROUTING_LEVEL floors wins, so escalation leaves the level a caller asked for', async () => {
+    const router = new RiskRouterImpl(mockDepVerify(0));
+    const decision = await router.assessInitialLevel(
+      makeInput({ constraints: ['MIN_ROUTING_LEVEL:1', 'MIN_ROUTING_LEVEL:3'] }),
+    );
+    expect(decision.level).toBe(3);
+  });
+
   test('dep-verify failure falls back to blastRadius=2 (A6 fail-closed)', async () => {
     const failingVerify = async () => {
       throw new Error('dep-oracle crash');

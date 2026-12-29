@@ -18,7 +18,7 @@ bun run bench:learning --real --max-tokens 8000000 --out bench-results/
 | `--held-out` | 4 / 8 | held-out tasks per task type |
 | `--repeats` | 1 / 3 | independent training runs |
 | `--max-tokens` | none / required | the run stops here and the report says it is incomplete |
-| `--out` | none / required | folder for the report and the raw results |
+| `--out` | none / required | folder for the report and the raw results, saved after every finished pair of tasks |
 
 The cap is checked before each model call, so calls already running can go slightly over it.
 

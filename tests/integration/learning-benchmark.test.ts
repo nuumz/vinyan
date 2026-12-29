@@ -6,6 +6,7 @@ import { beforeAll, describe, expect, test } from 'bun:test';
 import { type BenchModel, createSimulatedModel, type Phase } from '../../scripts/learning-benchmark/models.ts';
 import { type RunResult, runBenchmark } from '../../scripts/learning-benchmark/runner.ts';
 import { type BenchTask, buildSuite, FAMILY_IDS } from '../../scripts/learning-benchmark/suite.ts';
+import { clearRateLimits } from '../../src/orchestrator/agent-context/soul-significance-gate.ts';
 
 /** Prompts that show how a task is meant to be solved, by phase, and the first prompt of each task. */
 const taught: Record<Phase, number> = { train: 0, on: 0, off: 0 };
@@ -83,6 +84,82 @@ describe('learning benchmark', () => {
     expect(rightFirst(misled, 'on')).toBe(0);
     expect(rightFirst(misled, 'off')).toBeGreaterThan(0);
   });
+
+  test('a first change counts however the model writes its path, and results are handed over as they come', async () => {
+    const model = createSimulatedModel('follows');
+    const dotted: BenchModel = {
+      ...model,
+      createRegistry: () => {
+        const registry = model.createRegistry();
+        for (const provider of registry.listProviders()) {
+          const generate = provider.generate.bind(provider);
+          provider.generate = async (request) => {
+            const response = await generate(request);
+            return { ...response, content: response.content.replace('"file":"src/', '"file":"./src/') };
+          };
+        }
+        return registry;
+      },
+    };
+    const saved: number[] = [];
+    const [result] = await runBenchmark({
+      models: [dotted],
+      train: train.slice(0, 1),
+      heldOut,
+      repeats: 1,
+      onResults: ([r]) => saved.push(r!.outcomes.length),
+    });
+    const solvedAtOnce = result!.outcomes.filter((o) => o.solved && o.proposals === 1);
+    expect(solvedAtOnce.length).toBeGreaterThan(0);
+    expect(solvedAtOnce.every((o) => o.firstTry)).toBe(true);
+    expect(saved).toEqual([0, 2, 4, 6, 8, 10]);
+  }, 60_000);
+
+  test('a call Vinyan does not wait for is counted for the task that started it', async () => {
+    const model = createSimulatedModel('follows');
+    const Reflection = 1_000_000;
+    let phase: Phase = 'train';
+    const reflections: Phase[] = [];
+    const reflecting: BenchModel = {
+      ...model,
+      startTask: (task, p, repeat) => {
+        phase = p;
+        // Otherwise a Persona reflects once in five minutes.
+        clearRateLimits();
+        model.startTask(task, p, repeat);
+      },
+      createRegistry: () => {
+        const registry = model.createRegistry();
+        registry.register({
+          id: 'simulated/tool-uses',
+          tier: 'tool-uses',
+          generate: async () => {
+            reflections.push(phase);
+            await Bun.sleep(300);
+            return {
+              content: '{}',
+              toolCalls: [],
+              tokensUsed: { input: Reflection, output: 0 },
+              model: 'simulated/tool-uses',
+              stopReason: 'end_turn',
+            };
+          },
+        });
+        return registry;
+      },
+    };
+    const [result] = await runBenchmark({
+      models: [reflecting],
+      train: train.slice(0, 1),
+      heldOut: heldOut.slice(0, 1),
+      repeats: 1,
+    });
+    const started = (p: Phase) => reflections.filter((r) => r === p).length;
+    const counted = (tokens: number) => Math.floor(tokens / Reflection);
+    expect(started('train')).toBeGreaterThan(0);
+    expect(counted(result!.learned[0]!.tokens)).toBe(started('train'));
+    for (const o of result!.outcomes) expect(counted(o.tokens)).toBe(started(o.arm));
+  }, 60_000);
 
   test('an error keeps the results so far and marks them incomplete', async () => {
     const model = createSimulatedModel('follows');

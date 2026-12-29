@@ -11,7 +11,7 @@ import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { type Behaviour, createRealModel, createSimulatedModel } from './learning-benchmark/models.ts';
 import { analyse, formatReport, MIN_REPEATS } from './learning-benchmark/report.ts';
-import { runBenchmark } from './learning-benchmark/runner.ts';
+import { type RunResult, runBenchmark } from './learning-benchmark/runner.ts';
 import type { Verdict } from './learning-benchmark/stats.ts';
 import { buildSuite, FAMILY_IDS } from './learning-benchmark/suite.ts';
 
@@ -52,6 +52,20 @@ if (real && !values.out) {
   process.exit(2);
 }
 
+const nameOf = (i: number) => (real ? 'real' : behaviours[i]!);
+
+/** Saved as the run goes, so that stopping it does not lose what was paid for. */
+function saveResults(results: RunResult[]): void {
+  const { out } = values;
+  if (!out) return;
+  mkdirSync(out, { recursive: true });
+  for (const [i, result] of results.entries()) {
+    writeFileSync(join(out, `${nameOf(i)}.json`), JSON.stringify(result, null, 2));
+  }
+}
+// Fails now rather than after the first paid training run.
+if (values.out) mkdirSync(values.out, { recursive: true });
+
 // Vinyan logs to stdout; keep that for the report.
 const print = console.log;
 console.log = console.error;
@@ -68,19 +82,15 @@ const results = await runBenchmark({
   repeats,
   maxTokens,
   onProgress: print,
+  onResults: saveResults,
 });
+saveResults(results);
 
 let ok = results.every((r) => !r.incomplete);
 for (const [i, result] of results.entries()) {
-  const name = real ? 'real' : behaviours[i]!;
-  if (values.out) {
-    // Written before the analysis, so paid results survive whatever happens next.
-    mkdirSync(values.out, { recursive: true });
-    writeFileSync(join(values.out, `${name}.json`), JSON.stringify(result, null, 2));
-  }
   const report = analyse(result);
   const text = formatReport(result, report);
-  if (values.out) writeFileSync(join(values.out, `${name}.md`), text);
+  if (values.out) writeFileSync(join(values.out, `${nameOf(i)}.md`), text);
   if (real) {
     print(`\n${text}`);
     continue;

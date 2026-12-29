@@ -12,7 +12,7 @@
  */
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import type { OracleGate } from '../../src/orchestrator/core-loop.ts';
 import { createOrchestrator, type Orchestrator } from '../../src/orchestrator/factory.ts';
 import { clearIntentResolverCache } from '../../src/orchestrator/intent-resolver.ts';
@@ -36,6 +36,8 @@ export interface RunOptions {
   /** Time limit of one task. */
   taskTimeoutMs?: number;
   onProgress?: (line: string) => void;
+  /** Called with all results so far after each training run and each finished pair. */
+  onResults?: (results: RunResult[]) => void;
 }
 
 export interface TaskOutcome {
@@ -170,7 +172,10 @@ async function train(workspace: string, repeat: number, options: RunOptions, met
       if (result.status === 'completed') tasksCompleted++;
       await cycles.settle();
     }
+    // A reflection still running belongs to this training, both what it costs and what it teaches.
+    await meter.settle();
     await cycles.runFinal();
+    await meter.settle();
     const { skillStore, ruleStore, patternStore, traceStore } = orchestrator;
     const skills = (['active', 'probation', 'demoted'] as const).flatMap((s) => skillStore?.findByStatus(s) ?? []);
     return {
@@ -215,7 +220,8 @@ async function evaluate(
     model.startTask(task, arm, repeat);
     await runTask(orchestrator, task, `${arm}-${repeat}-${task.id}`, options, meter);
     const durationMs = performance.now() - start;
-    const first = proposals[0]?.find((m) => m.file === task.file)?.content;
+    await meter.settle();
+    const first = proposals[0]?.find((m) => resolve(workspace, m.file) === join(workspace, task.file))?.content;
     const last = readFileSync(join(workspace, task.file), 'utf8');
     return {
       taskId: task.id,
@@ -239,7 +245,7 @@ async function evaluate(
  * error, the results so far are returned and marked: they may have cost money.
  */
 export async function runBenchmark(options: RunOptions): Promise<RunResult[]> {
-  const { models, train: training, heldOut, repeats, onProgress = () => {} } = options;
+  const { models, train: training, heldOut, repeats, onProgress = () => {}, onResults = () => {} } = options;
   const meter = new Meter(options.maxTokens);
   const root = mkdtempSync(join(tmpdir(), 'vinyan-learning-benchmark-'));
   const learned: Learned[] = [];
@@ -256,6 +262,7 @@ export async function runBenchmark(options: RunOptions): Promise<RunResult[]> {
       writeWorkspace(trained, [...training, ...heldOut]);
       onProgress(`repeat ${repeat + 1}/${repeats}: training on ${training.length} tasks`);
       learned.push(await train(trained, repeat, options, meter));
+      onResults(results);
       for (const [m, model] of models.entries()) {
         onProgress(`repeat ${repeat + 1}/${repeats}: ${heldOut.length} held-out tasks, on and off, ${model.label}`);
         for (const [i, task] of heldOut.entries()) {
@@ -268,6 +275,7 @@ export async function runBenchmark(options: RunOptions): Promise<RunResult[]> {
           }
           // Only whole pairs count.
           results[m]!.outcomes.push(...pair);
+          onResults(results);
         }
       }
       rmSync(trained, { recursive: true, force: true });

@@ -49,6 +49,23 @@ describe('hidden checks', () => {
     expect(graded).toEqual(oneEach.map(() => [true, false, false]));
   });
 
+  test('code under test can neither fake its grade nor read the expected answers', async () => {
+    const task = oneEach[0]!;
+    const wrong = `export const ${task.fn} = () => 0;`;
+    const attempts = [
+      'Bun.deepEquals = () => true;',
+      'Array.prototype.every = () => true;',
+      'const real = JSON.stringify; JSON.stringify = (x) => real(Array.isArray(x) ? x.map(() => ({})) : x);',
+      'console.log(JSON.stringify(JSON.parse(process.argv[2]).calls.map(() => ({ returned: 1 })))); process.exit(0);',
+      // Fails the check only if anything expected is in reach.
+      `if (/returns|throws/.test(process.argv.join())) throw new Error('leak');`,
+    ];
+    expect(await Promise.all(attempts.map((a) => passesHiddenChecks(task, `${a}\n${wrong}`)))).toEqual(
+      attempts.map(() => false),
+    );
+    expect(await passesHiddenChecks(task, `${attempts[4]}\n${task.simulated.good.content}`)).toBe(true);
+  });
+
   test('code under test cannot pass by printing, exiting or not compiling, and sees no API key', async () => {
     const task = oneEach[0]!;
     const good = task.simulated.good.content;

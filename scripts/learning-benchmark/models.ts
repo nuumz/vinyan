@@ -108,8 +108,17 @@ export class Meter {
   errors = 0;
   /** The runner then ends the run and marks it incomplete. */
   capReached = false;
+  private readonly running = new Set<Promise<unknown>>();
 
   constructor(private readonly maxTokens = Number.POSITIVE_INFINITY) {}
+
+  /**
+   * Waits for calls still running. Vinyan starts some without waiting for them,
+   * such as a Persona's reflection, and they belong to the task that started them.
+   */
+  async settle(): Promise<void> {
+    while (this.running.size > 0) await Promise.allSettled(this.running);
+  }
 
   snapshot() {
     return { tokens: this.tokens, calls: this.calls, errors: this.errors };
@@ -145,12 +154,17 @@ export class Meter {
       this.tokens += used.input + used.output + (used.cacheRead ?? 0) + (used.cacheCreation ?? 0);
       return response;
     };
+    const tracked = (call: () => Promise<LLMResponse>): Promise<LLMResponse> => {
+      const running = metered(call).finally(() => this.running.delete(running));
+      this.running.add(running);
+      return running;
+    };
     const { generateStream } = provider;
     return {
       ...provider,
-      generate: (request) => metered(() => provider.generate(request)),
+      generate: (request) => tracked(() => provider.generate(request)),
       ...(generateStream
-        ? { generateStream: (request, onDelta) => metered(() => generateStream.call(provider, request, onDelta)) }
+        ? { generateStream: (request, onDelta) => tracked(() => generateStream.call(provider, request, onDelta)) }
         : {}),
     };
   }

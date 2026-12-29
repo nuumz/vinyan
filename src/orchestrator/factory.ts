@@ -3535,7 +3535,8 @@ function autoRegisterWorkers(
   }
 }
 
-function createDefaultRegistry(bus?: import('../core/bus.ts').VinyanBus): LLMProviderRegistry {
+/** Providers configured in the environment, behind quota governance. */
+export function createDefaultRegistry(bus?: import('../core/bus.ts').VinyanBus): LLMProviderRegistry {
   const registry = new LLMProviderRegistry();
 
   // Try OpenRouter first (no SDK dependency, just fetch)

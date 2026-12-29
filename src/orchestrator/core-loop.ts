@@ -4011,6 +4011,9 @@ async function executeTaskCore(
       const effectiveMaxLevel =
         prep.softDegradeCap !== undefined ? Math.min(baseMaxLevel, prep.softDegradeCap) : baseMaxLevel;
       if (nextLevel > effectiveMaxLevel) break;
+      // The caller pinned L0: phase-verify honours that for a rejected change,
+      // and the same holds for an attempt that produced nothing to verify.
+      if (routing.level === 0 && input.constraints?.includes('MIN_ROUTING_LEVEL:0')) break;
 
       // ── Pre-escalation budget guard ────────────────────────────────
       // Don't escalate to a higher routing level if the wall-clock

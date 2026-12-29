@@ -210,6 +210,7 @@ bun run test:all            # Unit + integration (~140s)
 bun run check               # tsc + biome
 bun run test:benchmark      # E2E with phase timing
 bun run test:smoke          # Real LLM (needs API key)
+bun run bench:learning      # Does learning help? Self-check, simulated models (--real costs money)
 bun run build:worker        # Bundle worker-entry.ts
 ```
 

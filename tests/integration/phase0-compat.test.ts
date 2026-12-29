@@ -93,6 +93,28 @@ describe('Phase 0 Compatibility Guards', () => {
     expect(content).toBe('export const x = 1;\n');
   });
 
+  test('a task pinned to L0 that runs out of retries stops there instead of escalating to a model', async () => {
+    const orchestrator = createOrchestrator({ workspace: tempDir, registry: makeRegistry(), useSubprocess: false });
+    const levels: number[] = [];
+    const escalations: unknown[] = [];
+    orchestrator.bus.on('worker:dispatch', ({ routing }) => levels.push(routing.level));
+    orchestrator.bus.on('task:escalate', (event) => escalations.push(event));
+    // L0 has no answer to a question, so every attempt comes back empty.
+    const result = await orchestrator.executeTask(
+      makeInput({
+        goal: 'Explain how the sorting in the report module works and why',
+        taskType: 'reasoning',
+        targetFiles: undefined,
+        constraints: ['MIN_ROUTING_LEVEL:0'],
+      }),
+    );
+    expect(result.status).toBe('escalated');
+    expect(result.trace.routingLevel).toBe(0);
+    expect(levels.length).toBeGreaterThan(0);
+    expect(levels.every((level) => level === 0)).toBe(true);
+    expect(escalations).toEqual([]);
+  });
+
   test('L0 task produces zero token consumption', async () => {
     const orchestrator = createOrchestrator({
       workspace: tempDir,
